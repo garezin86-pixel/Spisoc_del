@@ -78,6 +78,10 @@ class TableQueryService:
                 sources.append(SourceSchema(key=f"uct_{table.id}", label=table.name))
         return sources
 
+    async def resolve(self, source_key: str, current_user: UserModel) -> tuple[SourceDef, dict[str, ColumnDef]]:
+        """Источник и его колонки для пользователя (404, если источника нет или он недоступен)."""
+        return await self._resolve(source_key, current_user)
+
     async def _resolve(self, source_key: str, current_user: UserModel) -> tuple[SourceDef, dict[str, ColumnDef]]:
         """Источник и его колонки. Самостоятельная таблица строится из её колонок; скрытая — 404."""
         table_id = parse_user_table_source_key(source_key)

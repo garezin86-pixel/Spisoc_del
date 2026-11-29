@@ -39,14 +39,17 @@ class UserCustomTableRowRepository:
         )
         return list(result.scalars().all())
 
-    async def get_row(self, table_id: int, row_id: int) -> UserCustomTableRowModel | None:
-        result = await self.session.execute(
-            select(UserCustomTableRowModel).where(
-                UserCustomTableRowModel.id == row_id,
-                UserCustomTableRowModel.table_id == table_id,
-                UserCustomTableRowModel.not_deleted_filter(),
-            )
+    async def get_row(self, table_id: int, row_id: int, for_update: bool = False) -> UserCustomTableRowModel | None:
+        """for_update=True блокирует строку до конца транзакции (в PostgreSQL), чтобы проверка версии и запись
+        не разошлись при одновременной правке; в SQLite блокировка не нужна и игнорируется."""
+        query = select(UserCustomTableRowModel).where(
+            UserCustomTableRowModel.id == row_id,
+            UserCustomTableRowModel.table_id == table_id,
+            UserCustomTableRowModel.not_deleted_filter(),
         )
+        if for_update:
+            query = query.with_for_update()
+        result = await self.session.execute(query)
         return result.scalar_one_or_none()
 
     async def list_cells(self, row_ids: Sequence[int]) -> list[UserCustomTableCellModel]:

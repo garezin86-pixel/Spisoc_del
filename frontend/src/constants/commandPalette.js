@@ -17,6 +17,7 @@ export const COMMAND_LIST = [
     { id: "logout", label: "Выйти из аккаунта", icon: "🚪" },
     { id: "nav-clients", label: "Перейти: Клиенты", icon: "🏢", tab: "clients" },
     { id: "nav-deals", label: "Перейти: Воронка сделок", icon: "💼", tab: "deals" },
+    { id: "nav-tables", label: "Перейти: Таблицы", icon: "📋", tab: "tables" },
 ];
 
 

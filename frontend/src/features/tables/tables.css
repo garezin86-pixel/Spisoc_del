@@ -1,0 +1,78 @@
+/* Раздел «Таблицы». Только токены темы (var(--…)): тёмная и светлая тема подхватываются сами. */
+.tbl-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+.tbl-sources { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 12px; }
+.tbl-sources ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.tbl-sources-title { margin: 10px 0 2px; padding: 0 10px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.tbl-source { width: 100%; text-align: left; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+.tbl-source:hover { background: var(--surface2); }
+.tbl-source.is-active { background: var(--accent-dim); border-color: var(--border-hover); font-weight: 600; }
+.tbl-source:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; }
+
+.tbl-main { min-width: 0; }
+.tbl-view { display: flex; flex-direction: column; gap: 12px; }
+.tbl-status { color: var(--text-muted); padding: 24px 0; }
+.tbl-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+.tbl-filters { display: flex; flex-direction: column; gap: 8px; flex: 1 1 420px; min-width: 0; }
+.tbl-filter-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tbl-filter-form .form-input { width: auto; max-width: 100%; min-width: 120px; }
+.tbl-multi { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+.tbl-filter-error { color: var(--red); font-size: 0.88rem; }
+.tbl-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tbl-chip { display: inline-flex; align-items: center; gap: 6px; }
+.tbl-chip-x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font: inherit; opacity: 0.7; }
+.tbl-chip-x:hover { opacity: 1; }
+
+.tbl-picker { position: relative; flex: 0 0 auto; }
+.tbl-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(320px, 92vw); max-height: 60vh; overflow: auto; background: var(--surface); border: 1px solid var(--border-hover); border-radius: var(--radius-sm); padding: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; gap: 8px; }
+.tbl-picker-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.tbl-picker-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tbl-picker-item { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tbl-picker-item.is-hidden { color: var(--text-muted); }
+.tbl-picker-move { display: inline-flex; gap: 2px; }
+.tbl-picker-sep { justify-content: flex-start !important; margin-top: 6px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+
+.tbl-wrap { overflow: auto; max-height: calc(100vh - 330px); min-height: 120px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); transition: opacity 0.15s; }
+.tbl-wrap.is-loading { opacity: 0.55; }
+.tbl-grid { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.tbl-grid th, .tbl-grid td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.tbl-grid thead th { position: sticky; top: 0; z-index: 1; background: var(--surface2); padding: 0; }
+.tbl-grid tbody tr:hover td { background: var(--surface2); }
+.tbl-grid tbody tr:last-child td { border-bottom: 0; }
+.tbl-th-btn { display: flex; align-items: center; gap: 6px; width: 100%; padding: 9px 12px; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-weight: 600; text-align: inherit; cursor: pointer; white-space: nowrap; }
+.tbl-th-btn:disabled { cursor: default; }
+.tbl-th-btn:not(:disabled):hover { color: var(--text); }
+.tbl-th-btn:focus-visible { outline: 2px solid var(--accent-light); outline-offset: -2px; }
+.tbl-num, .tbl-grid th.tbl-num .tbl-th-btn { text-align: right; justify-content: flex-end; }
+.tbl-grid td.tbl-num { font-variant-numeric: tabular-nums; }
+.tbl-linked { color: var(--text-muted); }
+.tbl-ro-mark { font-size: 0.7em; opacity: 0.7; }
+.tbl-sort-mark { font-size: 0.7em; color: var(--accent-light); }
+.tbl-empty { color: var(--text-muted); opacity: 0.6; }
+
+.tbl-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tbl-total { color: var(--text-muted); font-size: 0.9rem; }
+
+@media (max-width: 800px) {
+  .tbl-layout { grid-template-columns: minmax(0, 1fr); }
+  .tbl-sources { position: static; }
+  .tbl-sources ul { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .tbl-source { width: auto; border-color: var(--border); }
+  .tbl-sources-title { margin: 4px 0 0; }
+  .tbl-wrap { max-height: none; }
+  .tbl-filter-form .form-input { flex: 1 1 140px; }
+}
+
+/* Правка ячеек */
+.tbl-wrap:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; }
+.tbl-grid td { position: relative; }
+.tbl-grid td.tbl-editable { cursor: cell; }
+.tbl-grid td.tbl-selected { outline: 2px solid var(--accent-light); outline-offset: -2px; background: var(--accent-dim); }
+.tbl-grid td.tbl-editing { padding: 0; overflow: visible; max-width: none; }
+.tbl-grid td.tbl-pending { opacity: 0.6; }
+.tbl-grid td.tbl-cell-error { outline: 2px solid var(--red); outline-offset: -2px; }
+.tbl-editor-wrap { position: relative; min-width: 140px; }
+.tbl-editor { width: 100%; box-sizing: border-box; padding: 8px 12px; border: 0; background: var(--surface); color: var(--text); font: inherit; outline: 2px solid var(--accent-light); outline-offset: -2px; }
+.tbl-editor-error { position: absolute; left: 0; top: 100%; z-index: 3; min-width: 180px; max-width: 320px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--red); color: var(--red); font-size: 0.85rem; white-space: normal; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3); }
+.tbl-cell-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tbl-hint { color: var(--text-muted); font-size: 0.9rem; }

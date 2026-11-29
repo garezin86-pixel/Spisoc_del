@@ -10,6 +10,11 @@ const API_PROXY_TARGET = process.env.VITE_API_PROXY_TARGET || "http://localhost:
 
 export default defineConfig({
     plugins: [react()],
+    // Тесты чистой логики (npm test): без браузера, поэтому окружение node
+    test: {
+        environment: "node",
+        include: ["src/**/*.test.{js,jsx}"],
+    },
     server: {
         proxy: {
             "/api": {

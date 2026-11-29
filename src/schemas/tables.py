@@ -65,3 +65,23 @@ class TableRowsSchema(BaseModel):
     page: int
     size: int
     pages: int
+
+
+class CellUpdate(BaseModel):
+    """Правка одной ячейки. `value` — новое значение в том виде, как оно приходит из таблицы (число, строка, true/false,
+    дата «ГГГГ-ММ-ДД»); `null` очищает необязательное поле. `version` — `_version` строки из последнего ответа таблицы:
+    если строку с тех пор меняли, будет 409. Без `version` правка применяется как есть (побеждает последняя запись)."""
+
+    field: str = Field(..., min_length=1, max_length=64, description="Ключ колонки из /meta")
+    value: Any = None
+    version: Optional[str] = Field(default=None, max_length=64)
+
+
+class CellUpdateResult(BaseModel):
+    source: str
+    id: int = Field(description="id строки (`_id`)")
+    field: str
+    version: str = Field(description="Новая версия строки (`_version`) — используйте её в следующей правке")
+    row: dict[str, Any] = Field(
+        description="Обновлённая строка: `_id`, `_version`, изменённая колонка и колонки-подписи (например, owner_name)"
+    )

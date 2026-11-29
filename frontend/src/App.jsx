@@ -25,6 +25,7 @@ import { DashboardTab } from "./features/DashboardTab";
 import { HomeTab } from "./features/HomeTab";
 import { DeadlineCalendarTab } from "./features/DeadlineCalendarTab";
 import { DealsBoard } from "./features/DealsBoard";
+import { TablesTab } from "./features/tables/TablesTab";
 import { ForceChangePasswordScreen } from "./features/ForceChangePasswordScreen";
 import { GroupsTab } from "./features/GroupsTab";
 import { InvitesPanel } from "./features/InvitesPanel";
@@ -1415,6 +1416,12 @@ function App() {
                     {tab === "deals" && (
                         <div>
                             <DealsBoard token={token} canManage={canManage} currentUserId={currentUserId} isAdmin={currentRole === "admin"} />
+                        </div>
+                    )}
+                    {/* ── TABLES TAB (Smart Tables: клиенты, сделки, оборудование и свои таблицы) ── */}
+                    {tab === "tables" && (
+                        <div>
+                            <TablesTab token={token} canManage={canManage} />
                         </div>
                     )}
                     {/* ── CALENDAR TAB (визуальный календарь дедлайнов) ── */}

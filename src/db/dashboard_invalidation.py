@@ -138,3 +138,7 @@ def install_dashboard_invalidation() -> None:
     event.listen(Session, "after_rollback", _discard)
     event.listen(Session, "after_soft_rollback", _discard)
     _installed = True
+    # Событие rows_changed (Smart Tables) ставится вместе с этим слушателем: так оно работает и в приложении, и в тестах
+    from src.db.rows_changed import install_rows_changed
+
+    install_rows_changed()

@@ -9,6 +9,7 @@
 Удаление поля мягкое: колонка исчезает из таблиц, значения остаются в базе.
 """
 
+from datetime import datetime, timezone
 from typing import Any
 
 import structlog
@@ -25,6 +26,10 @@ from src.services.value_coercion import coerce_value
 logger = structlog.get_logger()
 
 MAX_FIELDS_PER_ENTITY = 30
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _is_manager(user: UserModel) -> bool:
@@ -100,20 +105,20 @@ class CustomFieldService:
         return {"message": f"Custom field {field_id} deleted"}
 
     # ── значения ─────────────────────────────────────────────────────────────
-    async def _require_can_edit_entity(self, field: CustomFieldModel, entity_id: int, user: UserModel) -> None:
-        """Запись должна существовать (своя компания, не удалена); значения правят те же, кто правит саму запись."""
+    async def _require_can_edit_entity(self, field: CustomFieldModel, entity_id: int, user: UserModel) -> Any:
+        """Запись должна существовать (своя компания, не удалена); значения правят те же, кто правит саму запись.
+        Возвращает клиента или сделку: при смене значения у неё обновляется версия (updated_at)."""
         if field.entity_type == "client":
-            client = await self.client_repo.get_by_id(entity_id)
-            if client is None:
+            entity = await self.client_repo.get_by_id(entity_id)
+            if entity is None:
                 raise HTTPException(404, "Клиент не найден")
-            owner_id = client.owner_id
         else:
-            deal = await self.deal_repo.get_deal(entity_id)
-            if deal is None:
+            entity = await self.deal_repo.get_deal(entity_id)
+            if entity is None:
                 raise HTTPException(404, "Сделка не найдена")
-            owner_id = deal.owner_id
-        if not (_is_manager(user) or owner_id == user.id):
+        if not (_is_manager(user) or entity.owner_id == user.id):
             raise HTTPException(403, "Править значения может ответственный, admin или manager")
+        return entity
 
     @staticmethod
     def _coerce(field: CustomFieldModel, raw: Any) -> Any:
@@ -132,7 +137,7 @@ class CustomFieldService:
         self, field_id: int, entity_id: int, raw_value: Any, current_user: UserModel
     ) -> CustomValueSchema:
         field = await self._field_or_404(field_id)
-        await self._require_can_edit_entity(field, entity_id, current_user)
+        entity = await self._require_can_edit_entity(field, entity_id, current_user)
         value = self._coerce(field, raw_value)
         column = VALUE_COLUMN_BY_TYPE[field.field_type]
 
@@ -142,6 +147,11 @@ class CustomFieldService:
             if value is None:
                 return CustomValueSchema(field_id=field_id, entity_id=entity_id, value=None)  # очищать нечего
             row = CustomFieldValueModel(field_id=field_id, entity_id=entity_id)
+        elif getattr(row, column) == value:
+            return CustomValueSchema(field_id=field_id, entity_id=entity_id, value=row.value_for(field.field_type))
+        # Свои поля не меняют саму запись, поэтому версию клиента/сделки обновляем явно, в той же транзакции:
+        # по ней защищается правка строки таблицы (_version) и уходит событие rows_changed.
+        entity.updated_at = _utcnow()
         setattr(row, column, value)
         saved = await self.field_repo.save_value(row)
         await logger.ainfo("custom_value_set", field_id=field_id, entity_id=entity_id, user_id=current_user.id)

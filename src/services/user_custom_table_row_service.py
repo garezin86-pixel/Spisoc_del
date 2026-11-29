@@ -114,8 +114,8 @@ class UserCustomTableRowService:
             updated_at=row.updated_at,
         )
 
-    async def _row_or_404(self, table_id: int, row_id: int) -> UserCustomTableRowModel:
-        row = await self.row_repo.get_row(table_id, row_id)
+    async def _row_or_404(self, table_id: int, row_id: int, for_update: bool = False) -> UserCustomTableRowModel:
+        row = await self.row_repo.get_row(table_id, row_id, for_update=for_update)
         if row is None:
             raise HTTPException(404, "Строка не найдена")
         return row
@@ -161,7 +161,7 @@ class UserCustomTableRowService:
         self, table_id: int, row_id: int, data: UserTableRowUpdate, user: UserModel
     ) -> UserTableRowSchema:
         columns = await self._columns_by_key(table_id, user, edit=True)
-        row = await self._row_or_404(table_id, row_id)
+        row = await self._row_or_404(table_id, row_id, for_update=True)
         require_current_version(row.updated_at, data.version)
         coerced = self._coerce_values(columns, data.values)
 

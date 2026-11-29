@@ -61,6 +61,8 @@ class ColumnDef:
     sortable: bool = True
     integer: bool = False  # number: целое (id), иначе Decimal
     options: tuple[str, ...] | None = None  # допустимые значения для select
+    # Колонки-подписи, которые меняются вместе с этой (id → название): после правки ячейки их тоже отдаём клиенту
+    companions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -109,7 +111,15 @@ _CLIENT_COLUMNS: tuple[ColumnDef, ...] = (
     ColumnDef("email", "Email", "text", ClientModel.email, editable=True),
     ColumnDef("address", "Адрес", "text", ClientModel.address, editable=True),
     ColumnDef("notes", "Заметки", "text", ClientModel.notes, editable=True),
-    ColumnDef("owner_id", "Ответственный (id)", "user", ClientModel.owner_id, editable=True, manager_only=True),
+    ColumnDef(
+        "owner_id",
+        "Ответственный (id)",
+        "user",
+        ClientModel.owner_id,
+        editable=True,
+        manager_only=True,
+        companions=("owner_name",),
+    ),
     ColumnDef("owner_name", "Ответственный", "text", UserModel.username, linked=True),
     ColumnDef("next_contact_at", "Связаться снова", "date", ClientModel.next_contact_at, editable=True),
     ColumnDef("last_interaction_at", "Последний контакт", "datetime", _LAST_INTERACTION, linked=True),
@@ -151,7 +161,15 @@ _DEAL_COLUMNS: tuple[ColumnDef, ...] = (
         manager_only=True,
         options=tuple(SUPPORTED_CURRENCIES),
     ),
-    ColumnDef("owner_id", "Менеджер (id)", "user", DealModel.owner_id, editable=True, manager_only=True),
+    ColumnDef(
+        "owner_id",
+        "Менеджер (id)",
+        "user",
+        DealModel.owner_id,
+        editable=True,
+        manager_only=True,
+        companions=("owner_name",),
+    ),
     ColumnDef("owner_name", "Менеджер", "text", UserModel.username, linked=True),
     ColumnDef(
         "expected_close_date",
@@ -374,6 +392,7 @@ def user_table_source(
                     type=column.data_type,
                     expr=expr,
                     editable=True,
+                    companions=(f"{column.key}_name",),
                 )
             )
             user_columns.append(
