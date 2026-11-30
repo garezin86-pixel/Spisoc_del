@@ -76,3 +76,78 @@
 .tbl-editor-error { position: absolute; left: 0; top: 100%; z-index: 3; min-width: 180px; max-width: 320px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--red); color: var(--red); font-size: 0.85rem; white-space: normal; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3); }
 .tbl-cell-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .tbl-hint { color: var(--text-muted); font-size: 0.9rem; }
+
+/* Свои таблицы: кнопки, окна создания, импорта и настроек (этап 7.5) */
+.tbl-head-actions, .tbl-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tbl-actions { flex: 0 0 auto; }
+.tbl-act-col { width: 1%; text-align: center; }
+.tbl-grid thead th.tbl-act-col { padding: 0; }
+.tbl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tbl-modal-text { font-size: 0.92rem; margin: 0 0 10px; }
+.tbl-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.tbl-modal-actions-split { justify-content: space-between; align-items: center; }
+.tbl-cols-editor { display: flex; flex-direction: column; gap: 8px; }
+.tbl-col-row { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; gap: 8px; align-items: center; }
+.tbl-col-row .tbl-col-options { grid-column: 1 / -1; }
+.tbl-col-options { resize: vertical; font: inherit; }
+.tbl-ff-list { display: flex; flex-direction: column; gap: 8px; max-height: 45vh; overflow: auto; margin: 6px 0; }
+.tbl-ff-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 140px minmax(0, 1fr); gap: 8px; align-items: center; }
+.tbl-ff-row.is-off .tbl-ff-samples { opacity: 0.5; }
+.tbl-ff-row .tbl-col-options { grid-column: 2 / -1; }
+.tbl-ff-samples { color: var(--text-muted); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbl-map-row { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 10px; align-items: center; margin-bottom: 8px; }
+.tbl-map-row .form-label { margin: 0; }
+.tbl-report { display: flex; flex-direction: column; gap: 4px; font-size: 0.92rem; }
+.tbl-issues { margin-top: 6px; }
+.tbl-issues summary { cursor: pointer; }
+.tbl-issues ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; max-height: 160px; overflow-y: auto; }
+.tbl-report-preview { overflow: auto; max-height: 240px; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.tbl-report-preview table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.tbl-report-preview th, .tbl-report-preview td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.tbl-report-preview th { color: var(--text-muted); background: var(--surface2); }
+.tbl-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tbl-set-col { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.tbl-set-col-main { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; align-items: center; }
+.tbl-members { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tbl-members li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.tbl-members-name { overflow-wrap: anywhere; }
+.tbl-members-add { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.tbl-members-add .form-input { flex: 1; }
+
+@media (max-width: 800px) {
+  .tbl-col-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .tbl-col-row select { grid-column: 1; }
+  .tbl-ff-row { grid-template-columns: auto minmax(0, 1fr); }
+  .tbl-ff-row select, .tbl-ff-samples { grid-column: 2; }
+  .tbl-map-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .tbl-set-col-main { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .tbl-set-col-main .tbl-hint { display: none; }
+}
+
+/* Оборудование в карточке сделки (этап 7.6) */
+.deal-items { display: flex; flex-direction: column; gap: 8px; }
+.deal-items-title { font-size: 13px; }
+.deal-items-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.deal-items-list li { border-bottom: 1px solid var(--border); padding: 4px 0; }
+.deal-items-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; font-size: 0.92rem; }
+.deal-items-name { overflow-wrap: anywhere; }
+.deal-items-price { font-variant-numeric: tabular-nums; text-align: right; }
+.deal-items-actions { display: inline-flex; gap: 2px; min-width: 64px; justify-content: flex-end; }
+.deal-items-edit, .deal-items-add { display: grid; grid-template-columns: minmax(0, 1fr) 140px auto auto; gap: 8px; align-items: center; }
+.deal-items-add { grid-template-columns: minmax(0, 1fr) 140px auto; }
+
+@media (max-width: 800px) {
+  .deal-items-edit, .deal-items-add { grid-template-columns: minmax(0, 1fr) auto; }
+  .deal-items-add .form-input:first-child, .deal-items-edit .form-input:first-child { grid-column: 1 / -1; }
+}
+
+/* Сохранённые виды (этап 8) */
+.tbl-views { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.tbl-views-label { font-size: 0.85rem; color: var(--text-muted); }
+.tbl-views .form-input { width: auto; min-width: 200px; max-width: 100%; }
+.tbl-views-dirty { font-size: 0.75rem; color: var(--text-muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; }
+.tbl-view-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+
+@media (max-width: 800px) {
+  .tbl-views .form-input { flex: 1 1 100%; }
+}

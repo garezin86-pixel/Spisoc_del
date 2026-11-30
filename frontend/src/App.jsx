@@ -26,6 +26,7 @@ import { HomeTab } from "./features/HomeTab";
 import { DeadlineCalendarTab } from "./features/DeadlineCalendarTab";
 import { DealsBoard } from "./features/DealsBoard";
 import { TablesTab } from "./features/tables/TablesTab";
+import { createEventBus } from "./features/tables/liveSync";
 import { ForceChangePasswordScreen } from "./features/ForceChangePasswordScreen";
 import { GroupsTab } from "./features/GroupsTab";
 import { InvitesPanel } from "./features/InvitesPanel";
@@ -70,6 +71,10 @@ function App() {
 
     // ── WebSocket realtime ────────────────────────────────────────────────────
     const [chatWsEvent, setChatWsEvent] = useState(null);
+    // Шина для `rows_changed` (Smart Tables, этап 7.4): события раздаются подписчикам напрямую, а не через состояние,
+    // чтобы два события в одном такте не затёрли друг друга.
+    const tablesBusRef = useRef(null);
+    if (!tablesBusRef.current) tablesBusRef.current = createEventBus();
 
     // handleWsEvent должен иметь СТАБИЛЬНУЮ ссылку (useCallback с пустыми deps) —
     // иначе useWebSocket(token, handleWsEvent) пересоздаёт соединение на каждое
@@ -117,6 +122,10 @@ function App() {
             // Комментарии обновятся при следующем открытии задачи
         } else if (event === "chat_message" || event === "chat_message_deleted") {
             setChatWsEvent({ event, data, ts: Date.now() });
+        } else if (event === "rows_changed") {
+            tablesBusRef.current.emit(data);
+        } else if (event === "ws_reconnected") {
+            tablesBusRef.current.emit({ reconnected: true }); // сокет переподключился: события могли потеряться
         }
     }, []);  // eslint-disable-line
 
@@ -1421,7 +1430,7 @@ function App() {
                     {/* ── TABLES TAB (Smart Tables: клиенты, сделки, оборудование и свои таблицы) ── */}
                     {tab === "tables" && (
                         <div>
-                            <TablesTab token={token} canManage={canManage} />
+                            <TablesTab token={token} canManage={canManage} bus={tablesBusRef.current} />
                         </div>
                     )}
                     {/* ── CALENDAR TAB (визуальный календарь дедлайнов) ── */}

@@ -4,6 +4,7 @@ export function useWebSocket(token, onEvent) {
     const wsRef = useRef(null);
     const reconnectRef = useRef(null);
     const mountedRef = useRef(true);
+    const wasConnectedRef = useRef(false);
 
     const connect = useCallback(() => {
         if (!token || !mountedRef.current) return;
@@ -17,6 +18,9 @@ export function useWebSocket(token, onEvent) {
 
         ws.onopen = () => {
             console.log("[WS] connected");
+            // После обрыва часть событий потеряна: даём знать, чтобы открытые экраны перечитали данные
+            if (wasConnectedRef.current) onEvent("ws_reconnected", null);
+            wasConnectedRef.current = true;
             if (reconnectRef.current) {
                 clearTimeout(reconnectRef.current);
                 reconnectRef.current = null;

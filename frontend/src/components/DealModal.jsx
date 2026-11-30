@@ -3,6 +3,7 @@ import { apiRequest } from "../api";
 import { Modal } from "./Modal";
 import { CURRENCIES, DEFAULT_CURRENCY, clientTypeInfo, emptyToNull, formatDate, formatDateTime, formatMoney } from "../constants/crm";
 import { userName } from "../hooks/useUsersMap";
+import { DealItemsPanel } from "../features/tables/DealItemsPanel";
 
 /**
  * Карточка сделки: правка полей и история смены стадий.
@@ -139,6 +140,10 @@ export function DealModal({ deal, stages, users, usersById, token, canManage, cu
                     </div>
                 </div>
             </form>
+
+            <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+                <DealItemsPanel token={token} deal={deal} canManage={canManage} currentUserId={currentUserId} />
+            </div>
 
             <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
                 <div className="section-title" style={{ fontSize: 13, marginBottom: 8 }}>История стадий</div>

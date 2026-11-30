@@ -10,10 +10,13 @@ const NAV_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "En
 //    Delete/Backspace — очистить, Пробел/Enter — переключить флажок, Tab — к следующей ячейке и сохранить;
 //  · editable(column) решает, можно ли править колонку; onEdit(row, column, raw) → { ok, error? } принимает значение
 //    (разбирает и отправляет), а сохранение и откат при ошибке ведёт родитель;
-//  · cellErrors и pending — ошибки и ожидание сохранения по ключу строка:колонка.
+//  · cellErrors и pending — ошибки и ожидание сохранения по ключу строка:колонка;
+//  · onDeleteRow(row) — если передан, в конце каждой строки кнопка удаления (свои таблицы, этап 7.5);
+//  · onEditingChange(true|false) — открылся или закрылся редактор: пока он открыт, родитель не подменяет строки.
 export function DataGrid({
     columns, items, sort, onSort, loading,
     editable = () => false, onEdit = () => ({ ok: true }), cellErrors = {}, pending = {}, users = [], usersById = {},
+    onEditingChange, onDeleteRow,
 }) {
     const [selected, setSelected] = useState(null);
     const [editing, setEditing] = useState(null); // { r, c, initialText }
@@ -26,6 +29,12 @@ export function DataGrid({
         if (!sel) return;
         wrapRef.current?.querySelector(`[data-cell="${sel.r}:${sel.c}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }, [sel?.r, sel?.c]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const editorOpen = editing !== null;
+    useEffect(() => {
+        onEditingChange?.(editorOpen);
+    }, [editorOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => () => onEditingChange?.(false), []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const startEdit = (r, c, initialText) => {
         const column = columns[c];
@@ -100,6 +109,7 @@ export function DataGrid({
                                 </th>
                             );
                         })}
+                        {onDeleteRow && <th scope="col" className="tbl-act-col"><span className="tbl-sr">Действия</span></th>}
                     </tr>
                 </thead>
                 <tbody>
@@ -132,6 +142,11 @@ export function DataGrid({
                                     </td>
                                 );
                             })}
+                            {onDeleteRow && (
+                                <td className="tbl-act-col">
+                                    <button type="button" className="btn btn-ghost btn-sm" aria-label={`Удалить строку ${row._id}`} title="Удалить строку" onClick={() => onDeleteRow(row)}>🗑</button>
+                                </td>
+                            )}
                         </tr>
                     ))}
                 </tbody>

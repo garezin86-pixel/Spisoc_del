@@ -23,6 +23,7 @@ from .pipeline_router import router as pipeline_router
 from .project_router import router as project_router
 from .push_router import router as push_router
 from .scheduled_event_router import client_events_router, events_router
+from .table_views_router import router as table_views_router
 from .tables_router import router as tables_router
 from .tags_router import router as tags_router
 from .tasks_router import router as tasks_router
@@ -54,6 +55,7 @@ api_router.include_router(deal_router)
 api_router.include_router(deal_items_router)
 api_router.include_router(custom_fields_router)
 api_router.include_router(user_custom_tables_router)
+api_router.include_router(table_views_router)
 api_router.include_router(tables_router)
 api_router.include_router(demo_router)
 api_router.include_router(push_router)

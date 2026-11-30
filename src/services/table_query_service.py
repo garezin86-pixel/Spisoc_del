@@ -241,6 +241,27 @@ class TableQueryService:
             columns.append(col)
         return columns
 
+    async def validate_definition(
+        self,
+        source_key: str,
+        current_user: UserModel,
+        columns: list[str],
+        filters: list[TableFilter],
+        sorts: list[TableSort],
+    ) -> None:
+        """Проверяет набор колонок, фильтров и сортировки по реестру, не читая данные (для сохранённых видов, этап 8):
+        источник доступен пользователю (404), колонки, операции, значения и лимиты — как у `query` (422). Пустой список
+        колонок — колонки источника по умолчанию."""
+        if len(filters) > MAX_FILTERS:
+            raise _bad(f"Не больше {MAX_FILTERS} условий фильтра")
+        if len(sorts) > MAX_SORTS:
+            raise _bad(f"Не больше {MAX_SORTS} ключей сортировки")
+        source, available = await self._resolve(source_key, current_user)
+        self._select_columns(source, available, columns or None)
+        for flt in filters:
+            self._condition(available, flt)
+        self._order(source, available, sorts)
+
     # ── запрос ───────────────────────────────────────────────────────────────
     async def query(
         self,

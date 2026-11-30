@@ -1,5 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CreateTableModal } from "./CreateTableModal";
+import { FromFileModal } from "./FromFileModal";
 import { TableView } from "./TableView";
+import { FLUSH_DELAY_MS, needsSourcesReload } from "./liveSync";
 import { listSources } from "./tablesApi";
 import { loadLastSource, saveLastSource } from "./tableLogic";
 import "./tables.css";
@@ -7,25 +10,54 @@ import "./tables.css";
 const USER_TABLE_PREFIX = "uct_";
 
 // Раздел «Таблицы»: слева список источников (клиенты, сделки, оборудование, свои таблицы), справа выбранная таблица.
-export function TablesTab({ token, canManage = false }) {
+// bus — шина событий `rows_changed`: список таблиц обновляется, когда таблицу создали, удалили, переименовали или
+// изменили доступ; обновление открытой таблицы ведёт сам TableView.
+export function TablesTab({ token, canManage = false, bus = null }) {
     const [sources, setSources] = useState(null);
     const [error, setError] = useState(null);
     const [source, setSource] = useState(() => loadLastSource());
+    const [dialog, setDialog] = useState(null); // create | file
 
-    useEffect(() => {
-        let cancelled = false;
-        listSources(token)
+    const requestRef = useRef(0); // ответ устаревшего запроса списка не должен перезаписать свежий
+    const timerRef = useRef(null);
+
+    // quiet — повторная загрузка по событию: ошибка не заменяет уже показанный список
+    const loadSources = useCallback((quiet = false) => {
+        const id = ++requestRef.current;
+        return listSources(token)
             .then(list => {
-                if (cancelled) return;
+                if (requestRef.current !== id) return;
                 setSources(list);
                 // сохранённой таблицы может уже не быть (удалена или закрыт доступ) — тогда открываем первую
                 setSource(current => (list.some(s => s.key === current) ? current : list[0]?.key ?? null));
             })
-            .catch(e => { if (!cancelled) setError(e.message); });
-        return () => { cancelled = true; };
+            .catch(e => { if (requestRef.current === id && !quiet) setError(e.message); });
     }, [token]);
 
+    useEffect(() => {
+        loadSources();
+        return () => { requestRef.current += 1; };
+    }, [loadSources]);
+
+    useEffect(() => {
+        if (!bus) return undefined;
+        const unsubscribe = bus.subscribe(event => {
+            if (!needsSourcesReload(event)) return;
+            clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => loadSources(true), FLUSH_DELAY_MS);
+        });
+        return () => { unsubscribe(); clearTimeout(timerRef.current); };
+    }, [bus, loadSources]);
+
     const open = key => { setSource(key); saveLastSource(key); };
+
+    // Новая таблица: обновляем список и сразу открываем её. Запрос списка уже учтёт её, но на случай гонки с событием
+    // выбранную таблицу подставляем явно после ответа.
+    const created = async table => {
+        const key = `${USER_TABLE_PREFIX}${table.id}`;
+        await loadSources(true);
+        open(key);
+    };
 
     if (error) return <div className="alert" role="alert">{error}</div>;
     if (!sources) return <div className="tbl-status">Загрузка…</div>;
@@ -52,6 +84,10 @@ export function TablesTab({ token, canManage = false }) {
                     <h1 className="cl-title">Таблицы</h1>
                     <div className="cl-sub">Данные CRM и ваши таблицы в одном виде: фильтры, сортировка, выбор колонок.</div>
                 </div>
+                <div className="tbl-head-actions">
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog("create")}>+ Новая таблица</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("file")}>Из файла</button>
+                </div>
             </div>
             <div className="tbl-layout">
                 <nav className="tbl-sources" aria-label="Источники таблиц">
@@ -60,9 +96,14 @@ export function TablesTab({ token, canManage = false }) {
                     {mine.length > 0 && <ul>{mine.map(item)}</ul>}
                 </nav>
                 <section className="tbl-main" aria-label={current?.label ?? "Таблица"}>
-                    {current ? <TableView key={current.key} token={token} source={current.key} canManage={canManage} /> : <div className="empty-state"><p>Нет доступных таблиц.</p></div>}
+                    {current ? <TableView
+                        key={current.key} token={token} source={current.key} canManage={canManage} bus={bus}
+                        onSourcesChanged={() => loadSources(true)} onTableDeleted={() => loadSources(true)}
+                    /> : <div className="empty-state"><p>Нет доступных таблиц.</p></div>}
                 </section>
             </div>
+            {dialog === "create" && <CreateTableModal token={token} onClose={() => setDialog(null)} onCreated={created} />}
+            {dialog === "file" && <FromFileModal token={token} onClose={() => setDialog(null)} onCreated={created} />}
         </div>
     );
 }

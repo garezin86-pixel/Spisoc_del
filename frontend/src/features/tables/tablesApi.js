@@ -30,3 +30,145 @@ export function patchCell(token, source, { rowId, field, value, version }) {
 export function getUserTable(token, tableId) {
     return apiRequest({ path: `/user-custom-tables/${tableId}`, token });
 }
+
+// ─── Свои таблицы: создание, структура, участники, строки, импорт (этап 7.5) ───
+const userTablePath = (id, tail = "") => `/user-custom-tables/${id}${tail}`;
+
+/** Создать таблицу `{ name, description?, visibility, columns: [{ name, data_type, options? }] }`. */
+export function createUserTable(token, body) {
+    return apiRequest({ path: "/user-custom-tables", method: "POST", token, body });
+}
+
+/** Название, описание, иконка, видимость, owner_id (последнее — только admin и manager). */
+export function updateUserTable(token, tableId, body) {
+    return apiRequest({ path: userTablePath(tableId), method: "PATCH", token, body });
+}
+
+export function deleteUserTable(token, tableId) {
+    return apiRequest({ path: userTablePath(tableId), method: "DELETE", token });
+}
+
+export function addUserColumn(token, tableId, body) {
+    return apiRequest({ path: userTablePath(tableId, "/columns"), method: "POST", token, body });
+}
+
+/** Название, значения списка (`options`) или порядок (`position`). Тип и ключ не меняются. */
+export function updateUserColumn(token, tableId, columnId, body) {
+    return apiRequest({ path: userTablePath(tableId, `/columns/${columnId}`), method: "PATCH", token, body });
+}
+
+export function deleteUserColumn(token, tableId, columnId) {
+    return apiRequest({ path: userTablePath(tableId, `/columns/${columnId}`), method: "DELETE", token });
+}
+
+/** Участники ограниченной таблицы: [{ user_id, username, can_edit }]. */
+export function getMembers(token, tableId) {
+    return apiRequest({ path: userTablePath(tableId, "/members"), token });
+}
+
+/** Заменяет список участников целиком: `{ members: [{ user_id, can_edit }] }`. */
+export function setMembers(token, tableId, members) {
+    return apiRequest({ path: userTablePath(tableId, "/members"), method: "PUT", token, body: { members } });
+}
+
+/** Новая строка; пустые `values` — пустая строка таблицы. */
+export function addUserRow(token, tableId, values = {}) {
+    return apiRequest({ path: userTablePath(tableId, "/rows"), method: "POST", token, body: { values } });
+}
+
+export function deleteUserRow(token, tableId, rowId) {
+    return apiRequest({ path: userTablePath(tableId, `/rows/${rowId}`), method: "DELETE", token });
+}
+
+const fileForm = (file, fields = {}) => {
+    const form = new FormData();
+    form.append("file", file);
+    for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
+    return form;
+};
+
+/** Колонки файла (примеры значений и подсказанный тип) для создания таблицы из файла. */
+export function fromFileColumns(token, file) {
+    return apiRequest({ path: "/user-custom-tables/from-file/columns", method: "POST", token, body: fileForm(file) });
+}
+
+/** Создать таблицу из файла. `columns` — JSON-строка выбранных колонок; `dryRun` — только отчёт. */
+export function createFromFile(token, file, { name, visibility, columns, dryRun }) {
+    const fields = { name, visibility, dry_run: dryRun };
+    if (columns) fields.columns = columns;
+    return apiRequest({ path: "/user-custom-tables/from-file", method: "POST", token, body: fileForm(file, fields) });
+}
+
+/** Колонки файла и колонки таблицы с подсказанным сопоставлением. */
+export function importColumns(token, tableId, file) {
+    return apiRequest({ path: userTablePath(tableId, "/import/columns"), method: "POST", token, body: fileForm(file) });
+}
+
+/** Импорт строк в таблицу. `mapping` — JSON-строка `{ "c12": 0 }`; `dryRun` — только отчёт. */
+export function importRows(token, tableId, file, { mapping, dryRun }) {
+    return apiRequest({ path: userTablePath(tableId, "/import"), method: "POST", token, body: fileForm(file, { mapping, dry_run: dryRun }) });
+}
+
+// ─── Оборудование сделки и свои поля (этап 7.6) ───
+export function listDealItems(token, dealId) {
+    return apiRequest({ path: `/deals/${dealId}/items`, token });
+}
+
+/** Новая позиция `{ name, price }`; цена — в валюте сделки, можно null. */
+export function addDealItem(token, dealId, body) {
+    return apiRequest({ path: `/deals/${dealId}/items`, method: "POST", token, body });
+}
+
+/** Только изменённые поля; `price: null` очищает цену. */
+export function updateDealItem(token, dealId, itemId, body) {
+    return apiRequest({ path: `/deals/${dealId}/items/${itemId}`, method: "PATCH", token, body });
+}
+
+export function deleteDealItem(token, dealId, itemId) {
+    return apiRequest({ path: `/deals/${dealId}/items/${itemId}`, method: "DELETE", token });
+}
+
+/** Подсказка ранее введённых названий оборудования (частые сверху, до 10). */
+export function suggestItemNames(token, q) {
+    return apiRequest({ path: `/deal-items/suggest?q=${encodeURIComponent(q)}`, token });
+}
+
+/** Свои поля клиентов (`client`) или сделок (`deal`). */
+export function listCustomFields(token, entityType) {
+    return apiRequest({ path: `/custom-fields?entity_type=${encodeURIComponent(entityType)}`, token });
+}
+
+/** `{ entity_type, name, field_type, options? }` — admin и manager. */
+export function createCustomField(token, body) {
+    return apiRequest({ path: "/custom-fields", method: "POST", token, body });
+}
+
+/** Название, `options` (только список) или `position`. Тип не меняется. */
+export function updateCustomField(token, fieldId, body) {
+    return apiRequest({ path: `/custom-fields/${fieldId}`, method: "PATCH", token, body });
+}
+
+export function deleteCustomField(token, fieldId) {
+    return apiRequest({ path: `/custom-fields/${fieldId}`, method: "DELETE", token });
+}
+
+// ─── Сохранённые виды (этап 8) ───
+/** Готовые, общие и личные виды; `source` — виды одной таблицы. */
+export function listViews(token, source) {
+    const query = source ? `?source=${encodeURIComponent(source)}` : "";
+    return apiRequest({ path: `/table-views${query}`, token });
+}
+
+/** `{ name, source, visibility, columns, filters, sort }`; общие виды создают только admin и manager. */
+export function createView(token, body) {
+    return apiRequest({ path: "/table-views", method: "POST", token, body });
+}
+
+/** Название, видимость, колонки, фильтры, сортировка — только переданное. Источник не меняется. */
+export function updateView(token, viewId, body) {
+    return apiRequest({ path: `/table-views/${viewId}`, method: "PATCH", token, body });
+}
+
+export function deleteView(token, viewId) {
+    return apiRequest({ path: `/table-views/${viewId}`, method: "DELETE", token });
+}

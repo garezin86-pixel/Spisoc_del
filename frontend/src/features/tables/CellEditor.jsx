@@ -8,14 +8,14 @@ export function CellEditor({ column, value, users, initialText, onCommit, onCanc
     const kind = editorKind(column);
     const [draft, setDraft] = useState(initialText ?? cellDraft(value, column));
     const [error, setError] = useState(null);
-    const doneRef = useRef(false); // сохранение и отмена срабатывают один раз: Enter тоже вызывает blur
+    const doneRef = useRef(false); // сохранение и отмена срабатывают один раз: Enter тоже вызывает blur (синхронно, ещё внутри onCommit)
     const focusedRef = useRef(false);
 
     const commit = (raw, how) => {
         if (doneRef.current) return;
+        doneRef.current = true; // до onCommit: он возвращает фокус сетке, а это вызывает blur и повторное сохранение
         const result = onCommit(raw, how);
-        if (result && result.ok === false) { setError(result.error); return; }
-        doneRef.current = true;
+        if (result && result.ok === false) { doneRef.current = false; setError(result.error); }
     };
     const cancel = () => {
         if (doneRef.current) return;
