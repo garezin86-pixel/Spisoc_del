@@ -172,3 +172,11 @@ export function updateView(token, viewId, body) {
 export function deleteView(token, viewId) {
     return apiRequest({ path: `/table-views/${viewId}`, method: "DELETE", token });
 }
+
+// ─── Сводка и выгрузка (этап 9) ───
+/** Сводка: группы по колонке `groupBy` с количеством и суммами отдельно по валютам; `filters` — как у строк. */
+export function getReport(token, source, { groupBy, filters }) {
+    const params = new URLSearchParams({ group_by: groupBy });
+    if (filters?.length) params.set("filters", JSON.stringify(filters));
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/report?${params}`, token });
+}

@@ -22,12 +22,18 @@ from src.models.user import UserModel
 from src.repositories.table_repository import TableRepository
 from src.schemas.tables import (
     ColumnSchema,
+    MeasureSchema,
+    ReportGroup,
+    ReportTotal,
     SourceSchema,
     TableFilter,
     TableMetaSchema,
+    TableReportSchema,
     TableRowsSchema,
     TableSort,
 )
+from src.services.crm_export_service import MAX_EXPORT_ROWS
+from src.services.crm_export_service import PAGE as EXPORT_PAGE
 from src.services.table_registry import (
     OPS_BY_TYPE,
     SOURCES,
@@ -43,6 +49,7 @@ MAX_FILTERS = 20
 MAX_SORTS = 3
 MAX_IN_VALUES = 100
 MAX_TEXT_VALUE = 200
+MAX_REPORT_GROUPS = 200  # групп в ответе сводки; итог считается по всем
 
 
 def _like_pattern(text: str) -> str:
@@ -124,10 +131,20 @@ class TableQueryService:
                     sortable=c.sortable,
                     ops=list(OPS_BY_TYPE[c.type]) if c.filterable else [],  # type: ignore[arg-type]
                     options=list(c.options) if c.options else None,
+                    groupable=c.groupable,
                 )
                 for c in columns.values()
             ],
             default_columns=list(source.default_columns),
+            measure=self._measure_schema(source, columns),
+        )
+
+    @staticmethod
+    def _measure_schema(source: SourceDef, columns: dict[str, ColumnDef]) -> MeasureSchema | None:
+        if source.measure is None:
+            return None
+        return MeasureSchema(
+            key=source.measure.key, label=columns[source.measure.key].label, currency_key=source.measure.currency_key
         )
 
     # ── проверка пользовательского ввода ─────────────────────────────────────
@@ -241,28 +258,26 @@ class TableQueryService:
             columns.append(col)
         return columns
 
-    async def validate_definition(
-        self,
-        source_key: str,
-        current_user: UserModel,
-        columns: list[str],
-        filters: list[TableFilter],
-        sorts: list[TableSort],
-    ) -> None:
-        """Проверяет набор колонок, фильтров и сортировки по реестру, не читая данные (для сохранённых видов, этап 8):
-        источник доступен пользователю (404), колонки, операции, значения и лимиты — как у `query` (422). Пустой список
-        колонок — колонки источника по умолчанию."""
+    # ── запрос ───────────────────────────────────────────────────────────────
+    @staticmethod
+    def _check_limits(filters: list[TableFilter], sorts: list[TableSort]) -> None:
         if len(filters) > MAX_FILTERS:
             raise _bad(f"Не больше {MAX_FILTERS} условий фильтра")
         if len(sorts) > MAX_SORTS:
             raise _bad(f"Не больше {MAX_SORTS} ключей сортировки")
-        source, available = await self._resolve(source_key, current_user)
-        self._select_columns(source, available, columns or None)
-        for flt in filters:
-            self._condition(available, flt)
-        self._order(source, available, sorts)
 
-    # ── запрос ───────────────────────────────────────────────────────────────
+    def _conditions(
+        self, source: SourceDef, available: dict[str, ColumnDef], workspace_id: int, filters: list[TableFilter]
+    ) -> list[Any]:
+        """Условия выборки: своя компания, живые записи источника и условия пользователя (проверенные по реестру)."""
+        model = source.model
+        return [
+            model.workspace_id == workspace_id,
+            model.not_deleted_filter(),
+            *source.extra_conditions(),
+            *[self._condition(available, f) for f in filters],
+        ]
+
     async def query(
         self,
         source_key: str,
@@ -273,21 +288,23 @@ class TableQueryService:
         page: int,
         size: int,
     ) -> TableRowsSchema:
-        if len(filters) > MAX_FILTERS:
-            raise _bad(f"Не больше {MAX_FILTERS} условий фильтра")
-        if len(sorts) > MAX_SORTS:
-            raise _bad(f"Не больше {MAX_SORTS} ключей сортировки")
-
+        self._check_limits(filters, sorts)
         source, available = await self._resolve(source_key, current_user)
         selected = self._select_columns(source, available, columns)
-        model = source.model
-        conditions = [
-            model.workspace_id == current_user.workspace_id,
-            model.not_deleted_filter(),
-            *source.extra_conditions(),
-            *[self._condition(available, f) for f in filters],
-        ]
+        conditions = self._conditions(source, available, current_user.workspace_id, filters)
+        return await self._page(source, available, selected, conditions, sorts, page, size)
 
+    async def _page(
+        self,
+        source: SourceDef,
+        available: dict[str, ColumnDef],
+        selected: list[ColumnDef],
+        conditions: list[Any],
+        sorts: list[TableSort],
+        page: int,
+        size: int,
+    ) -> TableRowsSchema:
+        model = source.model
         count_stmt: Select = source.joins(select(func.count())).where(*conditions)
         total = await self.repo.count(count_stmt)
 
@@ -318,3 +335,132 @@ class TableQueryService:
             size=size,
             pages=math.ceil(total / size) if size else 0,
         )
+
+    async def validate_definition(
+        self,
+        source_key: str,
+        current_user: UserModel,
+        columns: list[str],
+        filters: list[TableFilter],
+        sorts: list[TableSort],
+    ) -> None:
+        """Проверяет набор колонок, фильтров и сортировки по реестру, не читая данные (для сохранённых видов, этап 8):
+        источник доступен пользователю (404), колонки, операции, значения и лимиты — как у `query` (422). Пустой список
+        колонок — колонки источника по умолчанию."""
+        self._check_limits(filters, sorts)
+        source, available = await self._resolve(source_key, current_user)
+        self._select_columns(source, available, columns or None)
+        for flt in filters:
+            self._condition(available, flt)
+        self._order(source, available, sorts)
+
+    # ── сводка (этап 9) ──────────────────────────────────────────────────────
+    async def report(
+        self, source_key: str, current_user: UserModel, group_by: str, filters: list[TableFilter]
+    ) -> TableReportSchema:
+        """Строки источника по условиям, сгруппированные по колонке: количество и суммы отдельно по валютам.
+
+        Группируем по id, а не по подписи (клиенты-тёзки — две строки). Группы — по алфавиту,
+        «не указан» в конце; в ответе не больше MAX_REPORT_GROUPS групп, итог считается по всем."""
+        self._check_limits(filters, [])
+        source, available = await self._resolve(source_key, current_user)
+        column = available.get(group_by)
+        if column is None:
+            raise _bad(f"Неизвестная колонка «{group_by}»")
+        if not column.groupable:
+            raise _bad(f"По колонке «{column.key}» нельзя строить сводку")
+        conditions = self._conditions(source, available, current_user.workspace_id, filters)
+
+        group_id = column.group_id if column.group_id is not None else column.expr
+        measure = source.measure
+        inner_columns = [source.model.id.label("_id"), group_id.label("_gid"), column.expr.label("_glabel")]
+        if measure is not None:
+            inner_columns += [
+                available[measure.key].expr.label("_amount"),
+                available[measure.currency_key].expr.label("_currency"),
+            ]
+        inner = source.joins(select(*inner_columns)).where(*conditions).subquery()
+
+        outer_columns: list[Any] = [inner.c._gid, inner.c._glabel, func.count().label("n")]
+        group_columns: list[Any] = [inner.c._gid, inner.c._glabel]
+        if measure is not None:
+            outer_columns += [
+                inner.c._currency,
+                func.count(inner.c._amount).label("n_amount"),
+                func.sum(inner.c._amount).label("sum_amount"),
+            ]
+            group_columns.append(inner.c._currency)
+        rows = await self.repo.rows(select(*outer_columns).group_by(*group_columns))
+
+        groups: dict[Any, ReportGroup] = {}
+        total = ReportGroup(key=None, label="Итого", count=0)
+        for row in rows:
+            key = _json_value(row["_gid"])
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = ReportGroup(key=key, label=_group_label(row["_glabel"]), count=0)
+            group.count += int(row["n"])
+            total.count += int(row["n"])
+            if measure is not None and row["_currency"] is not None and row["n_amount"]:
+                _add_total(group, row["_currency"], row["sum_amount"], int(row["n_amount"]))
+                _add_total(total, row["_currency"], row["sum_amount"], int(row["n_amount"]))
+        for group in (*groups.values(), total):
+            group.totals.sort(key=lambda t: t.currency)
+
+        ordered = sorted(groups.values(), key=lambda g: (g.label is None, (g.label or "").casefold()))
+        return TableReportSchema(
+            source=source.key,
+            group_by=column.key,
+            group_label=column.label,
+            measure=self._measure_schema(source, available),
+            groups=ordered[:MAX_REPORT_GROUPS],
+            total=total,
+            total_groups=len(ordered),
+            truncated=len(ordered) > MAX_REPORT_GROUPS,
+        )
+
+    # ── выгрузка (этап 9) ────────────────────────────────────────────────────
+    async def export_rows(
+        self,
+        source_key: str,
+        current_user: UserModel,
+        columns: list[str] | None,
+        filters: list[TableFilter],
+        sorts: list[TableSort],
+    ) -> tuple[SourceDef, list[ColumnDef], list[dict[str, Any]]]:
+        """Все строки по условиям (постранично по EXPORT_PAGE) вместе с описанием выгружаемых колонок.
+
+        Больше MAX_EXPORT_ROWS строк — 409: молча обрезанная выгрузка хуже отказа, пусть человек сузит условия."""
+        self._check_limits(filters, sorts)
+        source, available = await self._resolve(source_key, current_user)
+        selected = self._select_columns(source, available, columns)
+        conditions = self._conditions(source, available, current_user.workspace_id, filters)
+        first = await self._page(source, available, selected, conditions, sorts, 1, EXPORT_PAGE)
+        if first.total > MAX_EXPORT_ROWS:
+            raise HTTPException(
+                409, f"В выгрузке {first.total} строк, а можно не больше {MAX_EXPORT_ROWS}: добавьте условия фильтра"
+            )
+        items = list(first.items)
+        for page in range(2, first.pages + 1):
+            items.extend((await self._page(source, available, selected, conditions, sorts, page, EXPORT_PAGE)).items)
+        return source, selected, items
+
+
+def _group_label(value: Any) -> str | None:
+    """Подпись группы: пусто — None («не указан»), флажок — Да/Нет, остальное — как есть."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "Да" if value else "Нет"
+    return str(value)
+
+
+def _add_total(group: ReportGroup, currency: str, amount: Any, count: int) -> None:
+    """Прибавляет сумму в валюте к группе (деньги считаем Decimal, наружу — числом с двумя знаками, как Money в API)."""
+    value = Decimal(str(amount or 0))
+    for item in group.totals:
+        if item.currency == currency:
+            item.sum = float((Decimal(str(item.sum)) + value).quantize(Decimal("0.01")))
+            item.count += count
+            return
+    group.totals.append(ReportTotal(currency=currency, sum=float(value.quantize(Decimal("0.01"))), count=count))

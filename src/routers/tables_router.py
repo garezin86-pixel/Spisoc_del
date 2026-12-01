@@ -8,6 +8,7 @@
 
 import json
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import TypeAdapter, ValidationError
 
@@ -28,10 +29,12 @@ from src.schemas.tables import (
     SourceSchema,
     TableFilter,
     TableMetaSchema,
+    TableReportSchema,
     TableRowsSchema,
     TableSort,
 )
 from src.services.client_service import ClientService
+from src.services.crm_export_service import csv_response, report_csv, require_table_export, table_csv
 from src.services.custom_field_service import CustomFieldService
 from src.services.deal_item_service import DealItemService
 from src.services.deal_service import DealService
@@ -41,6 +44,7 @@ from src.services.user_custom_table_row_service import UserCustomTableRowService
 from src.services.user_custom_table_service import UserCustomTableService
 
 router = APIRouter(prefix="/tables", tags=["Tables"])
+logger = structlog.get_logger()
 
 _FILTERS = TypeAdapter(list[TableFilter])
 _SORTS = TypeAdapter(list[TableSort])
@@ -144,6 +148,94 @@ async def table_rows(
         page,
         size,
     )
+
+
+@router.get(
+    "/{source}/report",
+    response_model=TableReportSchema,
+    summary="Сводка по группам",
+    description=(
+        "Строки источника по условиям `filters`, сгруппированные по колонке `group_by` (в `/meta` у таких колонок "
+        "`groupable: true`): количество и суммы **отдельно по каждой валюте** (суммы в разных валютах не складываются) "
+        "у каждой группы и в итоге. Группы идут по алфавиту, «не указан» (`label: null`) в конце; в ответе не больше "
+        "200 групп (`truncated`), итог считается по всем. Денежную сумму считают сделки (`amount`) и оборудование "
+        "(`price`); у остальных источников только количество. Условия `filters` — как у `/rows`."
+    ),
+    responses={
+        404: {"description": "Источник не найден"},
+        422: {"description": "Неверная колонка группировки, операция или значение"},
+    },
+)
+async def table_report(
+    source: str,
+    group_by: str = Query(..., min_length=1, max_length=64, description="Ключ колонки группировки"),
+    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    service: TableQueryService = Depends(get_table_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await service.report(source, current_user, group_by, _parse_json_list(filters, _FILTERS, "filters"))
+
+
+@router.get(
+    "/{source}/export",
+    summary="Выгрузка таблицы в CSV",
+    description=(
+        "Все строки по условиям, как на экране: `columns`, `filters` и `sort` — как у `/rows`. CSV в формате Excel с "
+        "русской локалью (UTF-8 с BOM, разделитель «;»), ячейки защищены от формул. Таблицы CRM выгружают admin и "
+        "manager, самостоятельные таблицы — те, кто их видит. Больше 50000 строк — 409: сузьте условия."
+    ),
+    responses={
+        403: {"description": "Таблицы CRM выгружают только admin и manager"},
+        404: {"description": "Источник не найден"},
+        409: {"description": "Слишком много строк"},
+        422: {"description": "Неверная колонка, операция или значение"},
+    },
+)
+async def table_export(
+    source: str,
+    columns: str | None = Query(None, max_length=1000, description="Колонки через запятую"),
+    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    sort: str | None = Query(None, max_length=1000, description="JSON-список ключей сортировки"),
+    service: TableQueryService = Depends(get_table_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    require_table_export(current_user, source)
+    keys = [c.strip() for c in columns.split(",") if c.strip()] if columns else None
+    definition, selected, items = await service.export_rows(
+        source,
+        current_user,
+        keys,
+        _parse_json_list(filters, _FILTERS, "filters"),
+        _parse_json_list(sort, _SORTS, "sort"),
+    )
+    await logger.ainfo("table_exported", source=source, rows=len(items), user_id=current_user.id)
+    return csv_response(table_csv(definition, selected, items), f"table_{source}")
+
+
+@router.get(
+    "/{source}/report/export",
+    summary="Выгрузка сводки в CSV",
+    description=(
+        "Сводка `/report` в CSV: группа, количество и отдельная колонка суммы на каждую валюту, последняя строка — "
+        "итог. Права и формат — как у выгрузки таблицы."
+    ),
+    responses={
+        403: {"description": "Таблицы CRM выгружают только admin и manager"},
+        404: {"description": "Источник не найден"},
+        422: {"description": "Неверная колонка группировки, операция или значение"},
+    },
+)
+async def table_report_export(
+    source: str,
+    group_by: str = Query(..., min_length=1, max_length=64, description="Ключ колонки группировки"),
+    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    service: TableQueryService = Depends(get_table_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    require_table_export(current_user, source)
+    report = await service.report(source, current_user, group_by, _parse_json_list(filters, _FILTERS, "filters"))
+    await logger.ainfo("table_report_exported", source=source, groups=report.total_groups, user_id=current_user.id)
+    return csv_response(report_csv(report), f"report_{source}")
 
 
 @router.patch(

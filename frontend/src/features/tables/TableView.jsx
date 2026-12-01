@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { downloadFile } from "../../api";
 import { Pagination } from "../../components/Pagination";
 import { useUsersMap } from "../../hooks/useUsersMap";
 import { ColumnPicker } from "./ColumnPicker";
@@ -6,12 +7,14 @@ import { DataGrid } from "./DataGrid";
 import { CustomFieldsModal } from "./CustomFieldsModal";
 import { FilterBar } from "./FilterBar";
 import { ImportRowsModal } from "./ImportRowsModal";
+import { ReportView } from "./ReportView";
 import { SaveViewModal } from "./SaveViewModal";
 import { TableSettingsModal } from "./TableSettingsModal";
 import { cellKey, createRowQueue, isCellEditable, parseCellInput, patchRow, sameValue, saveCell } from "./cellEdit";
 import { FLUSH_DELAY_MS, addEvent, emptyBatch, mergeRows, planRefresh, pruneToMeta } from "./liveSync";
 import { addUserRow, deleteUserRow, deleteView, getMeta, getRows, getUserTable, listViews, patchCell, updateView } from "./tablesApi";
 import { entityForSource } from "./customFields";
+import { MODES, canExport, exportFallbackName, exportPath } from "./reports";
 import { NO_VIEW, applyViewToMeta, definitionOf, droppedNotice, isDirty } from "./views";
 import { ViewsBar } from "./ViewsBar";
 import { lastPageAfterAdd, tableActions } from "./userTables";
@@ -50,6 +53,9 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [activeViewKey, setActiveViewKey] = useState(null);
     const [viewNotice, setViewNotice] = useState(null);
     const [viewBusy, setViewBusy] = useState(false);
+    const [mode, setMode] = useState(MODES.table); // table | report (сводка, этап 9)
+    const [reportKey, setReportKey] = useState(0); // растёт, когда данные изменились и сводку надо перечитать
+    const [exporting, setExporting] = useState(false);
     const [rowBusy, setRowBusy] = useState(false);
     const [actionError, setActionError] = useState(null);
     const [cellErrors, setCellErrors] = useState({});
@@ -73,8 +79,10 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const timerRef = useRef(null);
     const editingRef = useRef(false);
     const flushRef = useRef(() => {});
+    const modeRef = useRef(MODES.table);
     itemsRef.current = data.items;
     pendingRef.current = pending;
+    modeRef.current = mode;
 
     // Первая загрузка берёт колонки из сохранённых настроек; повторная (событие `meta`: появилось или пропало поле)
     // оставляет выбор пользователя, убирая только то, чего в таблице больше нет. Ошибка повторной загрузки не
@@ -163,7 +171,11 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         const plan = planRefresh(batchRef.current);
         batchRef.current = emptyBatch();
         if (plan.meta) setMetaReloadKey(n => n + 1); // строки подтянутся после новых колонок
-        else if (plan.rows) refreshRows({ force: plan.force });
+        else if (plan.rows) {
+            // сводка на экране — перечитываем её, а страница строк обновится при возврате к таблице
+            if (modeRef.current === MODES.report) setReportKey(n => n + 1);
+            else refreshRows({ force: plan.force });
+        }
     }, [refreshRows]);
     flushRef.current = flush;
 
@@ -238,6 +250,25 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             });
         return { ok: true };
     }, [token, source]);
+
+    // Таблица или сводка. Пока была сводка, события строки не обновляли — при возврате перечитываем страницу.
+    const switchMode = next => {
+        if (next === mode) return;
+        setMode(next);
+        if (next === MODES.table) setReloadKey(n => n + 1);
+    };
+    // Выгрузка текущей таблицы: те же колонки, фильтры и сортировка, что на экране
+    const exportTable = async () => {
+        setExporting(true);
+        setActionError(null);
+        try {
+            await downloadFile({ path: exportPath(source, { keys, filters, sort }), token, fallbackName: exportFallbackName(source) });
+        } catch (e) {
+            setActionError(e.message);
+        } finally {
+            setExporting(false);
+        }
+    };
 
     // «+ строка» и удаление строки — только своих таблиц; права проверяет сервер, флаги лишь скрывают лишние кнопки
     const addRow = async () => {
@@ -369,10 +400,21 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                         {actions.settings && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("settings")}>Настройки</button>}
                     </div>
                 )}
-                <ColumnPicker
-                    allColumns={meta.columns} keys={keys} onToggle={k => changeKeys(toggleColumn(keys, k))}
-                    onMove={(k, d) => changeKeys(moveColumn(keys, k, d))} onReset={() => changeKeys(visibleColumnKeys(meta, null))}
-                />
+                <div className="tbl-actions">
+                    <div className="tbl-mode" role="group" aria-label="Режим показа">
+                        <button type="button" className={`btn btn-sm ${mode === MODES.table ? "btn-primary" : "btn-ghost"}`} aria-pressed={mode === MODES.table} onClick={() => switchMode(MODES.table)}>Таблица</button>
+                        <button type="button" className={`btn btn-sm ${mode === MODES.report ? "btn-primary" : "btn-ghost"}`} aria-pressed={mode === MODES.report} onClick={() => switchMode(MODES.report)}>Сводка</button>
+                    </div>
+                    {mode === MODES.table && canExport({ source, canManage }) && (
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={exporting} onClick={exportTable}>{exporting ? "Готовлю…" : "Выгрузить CSV"}</button>
+                    )}
+                </div>
+                {mode === MODES.table && (
+                    <ColumnPicker
+                        allColumns={meta.columns} keys={keys} onToggle={k => changeKeys(toggleColumn(keys, k))}
+                        onMove={(k, d) => changeKeys(moveColumn(keys, k, d))} onReset={() => changeKeys(visibleColumnKeys(meta, null))}
+                    />
+                )}
             </div>
 
             {error && (
@@ -394,7 +436,11 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             )}
             {isUserTable && userTable && !canEditRows && <div className="tbl-hint">Эта таблица открыта только для чтения.</div>}
 
-            {data.items.length === 0 && !loading && !error ? (
+            {mode === MODES.report && (
+                <ReportView token={token} source={source} meta={meta} filters={filters} canManage={canManage} refreshKey={reportKey} />
+            )}
+
+            {mode === MODES.table && (data.items.length === 0 && !loading && !error ? (
                 <div className="empty-state">
                     <div className="empty-icon">📋</div>
                     <p>{filters.length ? "По этим условиям строк нет." : "В таблице пока нет строк."}</p>
@@ -405,12 +451,14 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     editable={editable} onEdit={handleEdit} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
                     onEditingChange={handleEditingChange} onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
                 />
-            )}
+            ))}
 
-            <div className="tbl-foot">
-                <span className="tbl-total">Строк: {data.total}</span>
-                <Pagination page={page} totalPages={data.pages} onPage={setPage} />
-            </div>
+            {mode === MODES.table && (
+                <div className="tbl-foot">
+                    <span className="tbl-total">Строк: {data.total}</span>
+                    <Pagination page={page} totalPages={data.pages} onPage={setPage} />
+                </div>
+            )}
 
             {(dialog === "save-view" || dialog === "rename-view") && (
                 <SaveViewModal

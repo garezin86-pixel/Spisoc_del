@@ -34,6 +34,9 @@ from src.models.user_custom_table import (
     UserCustomTableRowModel,
 )
 
+# Типы значений, по которым группируют колонки своих полей и самостоятельных таблиц: у списка и флажка мало значений
+GROUPABLE_VALUE_TYPES = ("select", "boolean")
+
 # Допустимые операции фильтра по типу колонки
 OPS_BY_TYPE: dict[str, tuple[str, ...]] = {
     "text": ("eq", "ne", "contains", "in", "is_null", "not_null"),
@@ -63,6 +66,20 @@ class ColumnDef:
     options: tuple[str, ...] | None = None  # допустимые значения для select
     # Колонки-подписи, которые меняются вместе с этой (id → название): после правки ячейки их тоже отдаём клиенту
     companions: tuple[str, ...] = ()
+    # Сводка (этап 9): по колонке можно группировать. group_id — выражение id группы, если колонка — подпись
+    # (название клиента, стадии): группируем по id, иначе клиенты-тёзки слились бы в одну строку.
+    groupable: bool = False
+    group_id: Any = None
+
+
+@dataclass(frozen=True)
+class MeasureDef:
+    """Денежная сумма источника: сводка считает её отдельно по каждой валюте (суммы в разных валютах не складываются).
+
+    key — колонка с суммой (amount, price), currency_key — колонка с валютой."""
+
+    key: str
+    currency_key: str
 
 
 @dataclass(frozen=True)
@@ -91,6 +108,7 @@ class SourceDef:
         tuple[str, str], ...
     ] = ()  # порядок, если пользователь не задал сортировку: (колонка, asc|desc)
     custom_entities: tuple[CustomEntity, ...] = ()  # свои поля каких сущностей добавляются колонками
+    measure: MeasureDef | None = None  # денежная сумма для итогов сводки (этап 9); None — только количество
 
 
 # ── клиенты ──────────────────────────────────────────────────────────────────
@@ -105,8 +123,18 @@ _LAST_INTERACTION = (
 _CLIENT_COLUMNS: tuple[ColumnDef, ...] = (
     ColumnDef("id", "№", "number", ClientModel.id, integer=True),
     ColumnDef("name", "Название", "text", ClientModel.name, editable=True),
-    ColumnDef("client_type", "Тип", "select", ClientModel.client_type, editable=True, options=tuple(CLIENT_TYPES)),
-    ColumnDef("status", "Статус", "select", ClientModel.status, editable=True, options=tuple(CLIENT_STATUSES)),
+    ColumnDef(
+        "client_type",
+        "Тип",
+        "select",
+        ClientModel.client_type,
+        editable=True,
+        options=tuple(CLIENT_TYPES),
+        groupable=True,
+    ),
+    ColumnDef(
+        "status", "Статус", "select", ClientModel.status, editable=True, options=tuple(CLIENT_STATUSES), groupable=True
+    ),
     ColumnDef("phone", "Телефон", "text", ClientModel.phone, editable=True),
     ColumnDef("email", "Email", "text", ClientModel.email, editable=True),
     ColumnDef("address", "Адрес", "text", ClientModel.address, editable=True),
@@ -120,7 +148,15 @@ _CLIENT_COLUMNS: tuple[ColumnDef, ...] = (
         manager_only=True,
         companions=("owner_name",),
     ),
-    ColumnDef("owner_name", "Ответственный", "text", UserModel.username, linked=True),
+    ColumnDef(
+        "owner_name",
+        "Ответственный",
+        "text",
+        UserModel.username,
+        linked=True,
+        groupable=True,
+        group_id=ClientModel.owner_id,
+    ),
     ColumnDef("next_contact_at", "Связаться снова", "date", ClientModel.next_contact_at, editable=True),
     ColumnDef("last_interaction_at", "Последний контакт", "datetime", _LAST_INTERACTION, linked=True),
     ColumnDef("created_at", "Создан", "datetime", ClientModel.created_at),
@@ -137,12 +173,22 @@ _DEAL_COLUMNS: tuple[ColumnDef, ...] = (
     ColumnDef("id", "№", "number", DealModel.id, integer=True),
     ColumnDef("title", "Сделка", "text", DealModel.title, editable=True),
     ColumnDef("client_id", "Клиент (id)", "number", DealModel.client_id, integer=True, linked=True),
-    ColumnDef("client_name", "Клиент", "text", ClientModel.name, linked=True),
     ColumnDef(
-        "client_type", "Тип клиента", "select", ClientModel.client_type, linked=True, options=tuple(CLIENT_TYPES)
+        "client_name", "Клиент", "text", ClientModel.name, linked=True, groupable=True, group_id=DealModel.client_id
+    ),
+    ColumnDef(
+        "client_type",
+        "Тип клиента",
+        "select",
+        ClientModel.client_type,
+        linked=True,
+        options=tuple(CLIENT_TYPES),
+        groupable=True,
     ),
     ColumnDef("stage_id", "Стадия (id)", "number", DealModel.stage_id, integer=True, linked=True),
-    ColumnDef("stage_name", "Стадия", "text", StageModel.name, linked=True),
+    ColumnDef(
+        "stage_name", "Стадия", "text", StageModel.name, linked=True, groupable=True, group_id=DealModel.stage_id
+    ),
     ColumnDef(
         "stage_kind",
         "Вид стадии",
@@ -150,6 +196,7 @@ _DEAL_COLUMNS: tuple[ColumnDef, ...] = (
         StageModel.kind,
         linked=True,
         options=tuple(k.value for k in StageKind),
+        groupable=True,
     ),
     ColumnDef("amount", "Сумма", "number", DealModel.amount, editable=True, manager_only=True),
     ColumnDef(
@@ -160,6 +207,7 @@ _DEAL_COLUMNS: tuple[ColumnDef, ...] = (
         editable=True,
         manager_only=True,
         options=tuple(SUPPORTED_CURRENCIES),
+        groupable=True,
     ),
     ColumnDef(
         "owner_id",
@@ -170,7 +218,9 @@ _DEAL_COLUMNS: tuple[ColumnDef, ...] = (
         manager_only=True,
         companions=("owner_name",),
     ),
-    ColumnDef("owner_name", "Менеджер", "text", UserModel.username, linked=True),
+    ColumnDef(
+        "owner_name", "Менеджер", "text", UserModel.username, linked=True, groupable=True, group_id=DealModel.owner_id
+    ),
     ColumnDef(
         "expected_close_date",
         "Ожидаемое закрытие",
@@ -200,18 +250,40 @@ def _deal_joins(stmt: Select) -> Select:
 # Строка таблицы — одна позиция оборудования; менеджер, клиент, стадия и дата закрытия берутся из её сделки.
 _ITEM_COLUMNS: tuple[ColumnDef, ...] = (
     ColumnDef("id", "№", "number", DealItemModel.id, integer=True),
-    ColumnDef("name", "Оборудование", "text", DealItemModel.name, editable=True),
+    ColumnDef("name", "Оборудование", "text", DealItemModel.name, editable=True, groupable=True),
     ColumnDef("price", "Цена", "number", DealItemModel.price, editable=True),
-    ColumnDef("currency", "Валюта", "select", DealModel.currency, linked=True, options=tuple(SUPPORTED_CURRENCIES)),
-    ColumnDef("deal_id", "Сделка (id)", "number", DealItemModel.deal_id, integer=True, linked=True),
-    ColumnDef("deal_title", "Сделка", "text", DealModel.title, linked=True),
-    ColumnDef("client_id", "Клиент (id)", "number", DealModel.client_id, integer=True, linked=True),
-    ColumnDef("client_name", "Клиент", "text", ClientModel.name, linked=True),
-    ColumnDef("owner_id", "Менеджер (id)", "user", DealModel.owner_id, linked=True),
-    ColumnDef("owner_name", "Менеджер", "text", UserModel.username, linked=True),
-    ColumnDef("stage_name", "Стадия", "text", StageModel.name, linked=True),
     ColumnDef(
-        "stage_kind", "Вид стадии", "select", StageModel.kind, linked=True, options=tuple(k.value for k in StageKind)
+        "currency",
+        "Валюта",
+        "select",
+        DealModel.currency,
+        linked=True,
+        options=tuple(SUPPORTED_CURRENCIES),
+        groupable=True,
+    ),
+    ColumnDef("deal_id", "Сделка (id)", "number", DealItemModel.deal_id, integer=True, linked=True),
+    ColumnDef(
+        "deal_title", "Сделка", "text", DealModel.title, linked=True, groupable=True, group_id=DealItemModel.deal_id
+    ),
+    ColumnDef("client_id", "Клиент (id)", "number", DealModel.client_id, integer=True, linked=True),
+    ColumnDef(
+        "client_name", "Клиент", "text", ClientModel.name, linked=True, groupable=True, group_id=DealModel.client_id
+    ),
+    ColumnDef("owner_id", "Менеджер (id)", "user", DealModel.owner_id, linked=True),
+    ColumnDef(
+        "owner_name", "Менеджер", "text", UserModel.username, linked=True, groupable=True, group_id=DealModel.owner_id
+    ),
+    ColumnDef(
+        "stage_name", "Стадия", "text", StageModel.name, linked=True, groupable=True, group_id=DealModel.stage_id
+    ),
+    ColumnDef(
+        "stage_kind",
+        "Вид стадии",
+        "select",
+        StageModel.kind,
+        linked=True,
+        options=tuple(k.value for k in StageKind),
+        groupable=True,
     ),
     ColumnDef("closed_at", "Сделка закрыта", "datetime", DealModel.closed_at, linked=True),
     ColumnDef("created_at", "Добавлено", "datetime", DealItemModel.created_at),
@@ -262,6 +334,7 @@ def custom_columns(source: SourceDef, fields: Sequence[CustomFieldModel], worksp
                 editable=not entity.linked,
                 linked=entity.linked,
                 options=tuple(field.options or ()) if field.field_type == "select" else None,
+                groupable=field.field_type in GROUPABLE_VALUE_TYPES,
             )
         )
     return columns
@@ -293,6 +366,7 @@ SOURCES: dict[str, SourceDef] = {
             CustomEntity("deal", DealModel.id),
             CustomEntity("client", ClientModel.id, linked=True, prefix="Клиент"),
         ),
+        measure=MeasureDef("amount", "currency"),
     ),
     "deal_items": SourceDef(
         key="deal_items",
@@ -308,6 +382,7 @@ SOURCES: dict[str, SourceDef] = {
             CustomEntity("deal", DealModel.id, linked=True, prefix="Сделка"),
             CustomEntity("client", ClientModel.id, linked=True, prefix="Клиент"),
         ),
+        measure=MeasureDef("price", "currency"),
     ),
 }
 
@@ -402,6 +477,8 @@ def user_table_source(
                     type="text",
                     expr=_link_label(column, expr, workspace_id),
                     linked=True,
+                    groupable=True,
+                    group_id=expr,
                 )
             )
             default_keys.append(f"{column.key}_name")
@@ -414,6 +491,7 @@ def user_table_source(
                 expr=expr,
                 editable=True,
                 options=tuple(column.options or ()) if column.data_type == "select" else None,
+                groupable=column.data_type in GROUPABLE_VALUE_TYPES,
             )
         )
         default_keys.append(column.key)

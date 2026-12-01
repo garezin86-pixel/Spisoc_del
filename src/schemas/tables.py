@@ -45,6 +45,15 @@ class ColumnSchema(BaseModel):
     sortable: bool = True
     ops: list[FilterOp] = Field(default_factory=list, description="Допустимые операции фильтра")
     options: Optional[list[str]] = Field(default=None, description="Допустимые значения для select")
+    groupable: bool = Field(False, description="По колонке можно строить сводку (`/report`)")
+
+
+class MeasureSchema(BaseModel):
+    """Денежная сумма источника, которую сводка считает отдельно по валютам."""
+
+    key: str = Field(description="Колонка с суммой (например, amount)")
+    label: str
+    currency_key: str = Field(description="Колонка с валютой")
 
 
 class TableMetaSchema(BaseModel):
@@ -52,6 +61,9 @@ class TableMetaSchema(BaseModel):
     label: str
     columns: list[ColumnSchema]
     default_columns: list[str]
+    measure: Optional[MeasureSchema] = Field(
+        default=None, description="Денежная сумма для итогов сводки; нет — только количество"
+    )
 
 
 class TableRowsSchema(BaseModel):
@@ -85,3 +97,32 @@ class CellUpdateResult(BaseModel):
     row: dict[str, Any] = Field(
         description="Обновлённая строка: `_id`, `_version`, изменённая колонка и колонки-подписи (например, owner_name)"
     )
+
+
+class ReportTotal(BaseModel):
+    """Сумма в одной валюте. `count` — сколько строк с указанной суммой в неё вошло."""
+
+    currency: str
+    sum: float
+    count: int
+
+
+class ReportGroup(BaseModel):
+    key: Any = Field(None, description="Идентификатор группы (id менеджера, значение списка); null — «не указан»")
+    label: Optional[str] = Field(None, description="Подпись группы; null — «не указан»")
+    count: int = Field(description="Строк в группе")
+    totals: list[ReportTotal] = Field(default_factory=list, description="Суммы отдельно по валютам, по алфавиту")
+
+
+class TableReportSchema(BaseModel):
+    """Сводка: строки источника по условиям `filters`, сгруппированные по колонке `group_by`.
+    Суммы в разных валютах не складываются: у каждой группы и у итога они идут отдельно по каждой валюте."""
+
+    source: str
+    group_by: str
+    group_label: str
+    measure: Optional[MeasureSchema] = None
+    groups: list[ReportGroup]
+    total: ReportGroup
+    total_groups: int = Field(description="Всего групп; в `groups` не больше 200 (`truncated`)")
+    truncated: bool = False

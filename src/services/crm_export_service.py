@@ -7,6 +7,10 @@
 
 Выгружать могут admin и manager: это вся база клиентов разом. Строки читаются постранично, чтобы не держать в памяти
 лишнего; потолок — MAX_EXPORT_ROWS.
+
+Smart Tables (этап 9) выгружают тем же форматом и теми же защитами (`safe_cell`, BOM, «;»): текущую таблицу с её
+колонками, фильтрами и сортировкой (`table_csv`) и сводку по группам (`report_csv`). Таблицы CRM выгружают admin и
+manager, самостоятельные таблицы — тот, кто их видит (`require_table_export`).
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ from src.models.user import UserModel, UserRole
 from src.repositories.client_repository import ClientRepository
 from src.repositories.deal_repository import DealRepository
 from src.repositories.users_repository import UserRepository
+from src.schemas.tables import TableReportSchema
+from src.services.table_registry import ColumnDef, SourceDef, parse_user_table_source_key
 
 _STATUS_LABEL = {"active": "Активный", "inactive": "Неактивный", "blacklisted": "Чёрный список"}
 CLIENT_HEADER = [
@@ -210,3 +216,65 @@ class CrmExportService:
                 ]
             )
         return _to_bytes(DEAL_HEADER, rows)
+
+
+# ── Smart Tables: текущая таблица и сводка (этап 9) ──────────────────────────
+def require_table_export(user: UserModel, source_key: str) -> None:
+    """Таблицы CRM (клиенты, сделки, оборудование) — вся база разом, как и обычная выгрузка: admin и manager.
+    Самостоятельную таблицу выгружает тот, кто её видит (доступ проверяет запрос строк: скрытая таблица — 404)."""
+    if parse_user_table_source_key(source_key) is None and user.role not in (UserRole.admin, UserRole.manager):
+        raise HTTPException(403, "Выгружать таблицы CRM могут admin и manager")
+
+
+def _iso_date(value: Any) -> str:
+    try:
+        return _date(datetime.fromisoformat(str(value)))
+    except ValueError:
+        return safe_cell(value)
+
+
+def table_cell(column: ColumnDef, value: Any, money: bool = False) -> str:
+    """Значение ячейки таблицы текстом для CSV: даты ДД.ММ.ГГГГ, флажок Да/Нет, виды и типы по-русски, суммы с
+    двумя знаками."""
+    if value is None:
+        return ""
+    if column.type == "boolean":
+        return "Да" if value else "Нет"
+    if column.type in ("date", "datetime"):
+        return _iso_date(value)
+    if column.type == "number" and not isinstance(value, bool):
+        number = Decimal(str(value))
+        if column.integer:
+            return str(int(number))
+        return f"{number:.2f}" if money else format(number.normalize(), "f")
+    if column.type == "select":
+        labels = {"stage_kind": _STAGE_KIND_LABEL, "client_type": _TYPE_LABEL, "status": _STATUS_LABEL}.get(
+            column.key, {}
+        )
+        return safe_cell(labels.get(str(value), value))
+    return safe_cell(value)
+
+
+def table_csv(source: SourceDef, columns: list[ColumnDef], items: list[dict[str, Any]]) -> bytes:
+    """Таблица как CSV: заголовки — подписи колонок, строки — как на экране (после фильтров и сортировки)."""
+    money_key = source.measure.key if source.measure else None
+    rows = [[table_cell(c, item.get(c.key), money=c.key == money_key) for c in columns] for item in items]
+    return _to_bytes([safe_cell(c.label) for c in columns], rows)
+
+
+def report_csv(report: TableReportSchema) -> bytes:
+    """Сводка как CSV: группа, количество и суммы отдельно по каждой валюте; последняя строка — итог по всем группам.
+    Суммы в разных валютах не складываются, поэтому на каждую валюту своя колонка."""
+    currencies = sorted({t.currency for g in (*report.groups, report.total) for t in g.totals})
+    measure_label = report.measure.label if report.measure else ""
+    header = [safe_cell(report.group_label), "Количество", *[safe_cell(f"{measure_label}, {c}") for c in currencies]]
+
+    def line(label: str, group: Any) -> list[str]:
+        by_currency = {t.currency: t.sum for t in group.totals}
+        return [label, str(group.count), *[f"{by_currency[c]:.2f}" if c in by_currency else "" for c in currencies]]
+
+    rows = [line(safe_cell(g.label) if g.label is not None else "Не указан", g) for g in report.groups]
+    if report.truncated:
+        rows.append([f"…ещё групп: {report.total_groups - len(report.groups)}", "", *[""] * len(currencies)])
+    rows.append(line("Итого", report.total))
+    return _to_bytes(header, rows)
