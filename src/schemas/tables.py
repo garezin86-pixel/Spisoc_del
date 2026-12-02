@@ -7,7 +7,7 @@
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 FilterOp = Literal["eq", "ne", "contains", "gt", "gte", "lt", "lte", "in", "is_null", "not_null"]
 ColumnType = Literal["text", "number", "date", "datetime", "select", "user", "client", "deal", "boolean"]
@@ -126,3 +126,63 @@ class TableReportSchema(BaseModel):
     total: ReportGroup
     total_groups: int = Field(description="Всего групп; в `groups` не больше 200 (`truncated`)")
     truncated: bool = False
+
+
+MAX_PASTE_ROWS = 500  # строк за одну вставку
+MAX_PASTE_COLUMNS = 60  # колонок в строке вставки (как колонок источника с запасом)
+MAX_PASTE_CELLS = 5000  # ячеек за одну вставку
+
+
+class PasteRow(BaseModel):
+    """Одна строка вставки: новые значения нескольких колонок строки `row_id`."""
+
+    row_id: int = Field(..., description="id строки (`_id` из ответа таблицы)")
+    version: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="`_version` строки из последнего ответа таблицы; расхождение — конфликт",
+    )
+    values: dict[str, Any] = Field(
+        ..., min_length=1, max_length=MAX_PASTE_COLUMNS, description="Ключ колонки → новое значение (null очищает поле)"
+    )
+
+
+class PasteRequest(BaseModel):
+    """Вставка диапазона: значения ячеек нескольких строк одной транзакцией. Все строки применяются или ни одной."""
+
+    rows: list[PasteRow] = Field(..., min_length=1, max_length=MAX_PASTE_ROWS)
+    dry_run: bool = Field(False, description="Только проверить: записать и откатить, отчёт тот же, что при вставке")
+
+    @model_validator(mode="after")
+    def _limits(self):
+        ids = [r.row_id for r in self.rows]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Строка не может повторяться во вставке")
+        if sum(len(r.values) for r in self.rows) > MAX_PASTE_CELLS:
+            raise ValueError(f"Не больше {MAX_PASTE_CELLS} ячеек за одну вставку")
+        return self
+
+
+PasteCode = Literal["invalid", "forbidden", "not_found", "conflict"]
+
+
+class PasteError(BaseModel):
+    row_id: int
+    field: str = Field(description="Ключ колонки ячейки, к которой относится ошибка")
+    code: PasteCode = Field(
+        description="invalid — значение не подходит или колонка только для чтения; forbidden — нет прав; "
+        "not_found — строки нет; conflict — строку уже изменили"
+    )
+    message: str
+
+
+class PasteResult(BaseModel):
+    """Итог вставки. Есть ошибки — не записано ничего (`applied: false`), даже если часть ячеек корректна."""
+
+    source: str
+    dry_run: bool
+    valid: bool = Field(description="Ошибок нет: вставка пройдёт (или прошла)")
+    applied: bool = Field(description="Записано в базу")
+    rows: int
+    cells: int
+    errors: list[PasteError] = Field(default_factory=list)

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { CellEditor } from "./CellEditor";
 import { cellKey, editorKind, moveSelection, selectionAfterCommit } from "./cellEdit";
+import { toClipboardText } from "./clipboard";
+import { inRect, rangeToMatrix, rectCells, selectionRect } from "./paste";
 import { formatCell, sortDirection } from "./tableLogic";
 
 const NAV_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"];
+const ARROW_KEYS = NAV_KEYS.slice(0, 4);
 
 // Таблица строк: заголовки с сортировкой, значения по типам, выделение ячейки и правка с клавиатуры и мыши.
 //  · стрелки/Home/End — перемещение, Enter/F2/двойной щелчок — правка, набор текста — правка с заменой значения,
@@ -11,19 +14,27 @@ const NAV_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "En
 //  · editable(column) решает, можно ли править колонку; onEdit(row, column, raw) → { ok, error? } принимает значение
 //    (разбирает и отправляет), а сохранение и откат при ошибке ведёт родитель;
 //  · cellErrors и pending — ошибки и ожидание сохранения по ключу строка:колонка;
+//  · Shift+щелчок и Shift+стрелки выделяют диапазон; Ctrl+C копирует его (формат Excel), Ctrl+V вставляет значения от
+//    верхнего левого угла выделения (onPasteText), Delete очищает диапазон (onClearRange), Ctrl+D заполняет вниз
+//    значением первой строки (onFillDown). Саму запись и подтверждение ведёт родитель (этап 10);
 //  · onDeleteRow(row) — если передан, в конце каждой строки кнопка удаления (свои таблицы, этап 7.5);
 //  · onEditingChange(true|false) — открылся или закрылся редактор: пока он открыт, родитель не подменяет строки.
 export function DataGrid({
     columns, items, sort, onSort, loading,
     editable = () => false, onEdit = () => ({ ok: true }), cellErrors = {}, pending = {}, users = [], usersById = {},
-    onEditingChange, onDeleteRow,
+    onEditingChange, onDeleteRow, onPasteText, onClearRange, onFillDown,
 }) {
     const [selected, setSelected] = useState(null);
+    const [extent, setExtent] = useState(null); // противоположный угол выделенного диапазона; null — выделена одна ячейка
     const [editing, setEditing] = useState(null); // { r, c, initialText }
     const wrapRef = useRef(null);
     const rowCount = items.length;
     const colCount = columns.length;
     const sel = selected && selected.r < rowCount && selected.c < colCount ? selected : null;
+    const end = extent && extent.r < rowCount && extent.c < colCount ? extent : null;
+    const rect = sel ? selectionRect(sel, end) : null;
+    const multi = rect !== null && rectCells(rect) > 1;
+    const selectCell = next => { setSelected(next); setExtent(null); };
 
     useEffect(() => {
         if (!sel) return;
@@ -46,13 +57,24 @@ export function DataGrid({
     const onKeyDown = e => {
         if (editing || e.target !== e.currentTarget) return; // клавиши редактора обрабатывает редактор
         if (!sel) {
-            if (rowCount && (NAV_KEYS.includes(e.key) || e.key === "Enter")) { e.preventDefault(); setSelected({ r: 0, c: 0 }); }
+            if (rowCount && (NAV_KEYS.includes(e.key) || e.key === "Enter")) { e.preventDefault(); selectCell({ r: 0, c: 0 }); }
             return;
         }
         const column = columns[sel.c];
-        if (NAV_KEYS.includes(e.key)) {
+        if (e.shiftKey && ARROW_KEYS.includes(e.key)) {
             e.preventDefault();
-            setSelected(moveSelection(sel, e.key, rowCount, colCount));
+            setExtent(moveSelection(end ?? sel, e.key, rowCount, colCount)); // Shift+стрелки растягивают диапазон
+        } else if (NAV_KEYS.includes(e.key)) {
+            e.preventDefault();
+            selectCell(moveSelection(sel, e.key, rowCount, colCount));
+        } else if (e.key === "Escape" && end) {
+            setExtent(null);
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && multi && rect.r1 > rect.r0 && onFillDown) {
+            e.preventDefault();
+            onFillDown(rect);
+        } else if ((e.key === "Delete" || e.key === "Backspace") && multi && onClearRange) {
+            e.preventDefault();
+            onClearRange(rect);
         } else if (e.key === "Enter" || e.key === "F2") {
             e.preventDefault();
             startEdit(sel.r, sel.c);
@@ -74,7 +96,7 @@ export function DataGrid({
         const result = onEdit(items[r], columns[c], raw);
         if (result.ok === false) return result; // редактор остаётся открытым и показывает причину
         setEditing(null);
-        if (how !== "blur") setSelected(selectionAfterCommit({ r, c }, how, rowCount, colCount));
+        if (how !== "blur") selectCell(selectionAfterCommit({ r, c }, how, rowCount, colCount));
         wrapRef.current?.focus();
         return { ok: true };
     };
@@ -83,10 +105,23 @@ export function DataGrid({
         wrapRef.current?.focus();
     };
 
+    // Буфер обмена: события copy и paste приходят на сетку, когда она в фокусе и не открыт редактор ячейки
+    const onCopy = e => {
+        if (editing || e.target !== e.currentTarget || !rect) return;
+        e.preventDefault();
+        e.clipboardData.setData("text/plain", toClipboardText(rangeToMatrix({ columns, items, rect })));
+    };
+    const onPaste = e => {
+        if (editing || e.target !== e.currentTarget || !rect || !onPasteText) return;
+        e.preventDefault();
+        const text = e.clipboardData.getData("text/plain");
+        if (text) onPasteText(rect, text);
+    };
+
     return (
         <div
             ref={wrapRef} className={`tbl-wrap${loading ? " is-loading" : ""}`} aria-busy={loading}
-            tabIndex={0} onKeyDown={onKeyDown} aria-label="Таблица: стрелки перемещают, Enter правит"
+            tabIndex={0} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} aria-label="Таблица: стрелки перемещают, Enter правит"
         >
             <table className="tbl-grid" role="grid">
                 <thead>
@@ -123,14 +158,20 @@ export function DataGrid({
                                 const isEditing = editing?.r === r && editing?.c === ci;
                                 const classes = [
                                     c.type === "number" ? "tbl-num" : "", c.linked ? "tbl-linked" : "", editable(c) ? "tbl-editable" : "",
-                                    isSelected ? "tbl-selected" : "", isEditing ? "tbl-editing" : "",
+                                    isSelected ? "tbl-selected" : "", multi && inRect(rect, r, ci) ? "tbl-range" : "",
+                                    isEditing ? "tbl-editing" : "",
                                     cellErrors[key] ? "tbl-cell-error" : "", pending[key] ? "tbl-pending" : "",
                                 ].filter(Boolean).join(" ");
                                 return (
                                     <td
                                         key={c.key} className={classes || undefined} data-cell={`${r}:${ci}`}
                                         aria-selected={isSelected || undefined} title={cellErrors[key] || text || undefined}
-                                        onClick={() => { setSelected({ r, c: ci }); if (!isEditing) wrapRef.current?.focus(); }}
+                                        onMouseDown={e => { if (e.shiftKey) e.preventDefault(); }} // Shift+щелчок не выделяет текст
+                                        onClick={e => {
+                                            if (e.shiftKey && sel) setExtent({ r, c: ci }); // Shift+щелчок растягивает диапазон
+                                            else selectCell({ r, c: ci });
+                                            if (!isEditing) wrapRef.current?.focus();
+                                        }}
                                         onDoubleClick={() => startEdit(r, ci)}
                                     >
                                         {isEditing ? (

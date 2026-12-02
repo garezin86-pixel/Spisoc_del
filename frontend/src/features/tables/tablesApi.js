@@ -180,3 +180,14 @@ export function getReport(token, source, { groupBy, filters }) {
     if (filters?.length) params.set("filters", JSON.stringify(filters));
     return apiRequest({ path: `/tables/${encodeURIComponent(source)}/report?${params}`, token });
 }
+
+// ─── Вставка диапазона и массовые правки (этап 10) ───
+/**
+ * Применить значения многих ячеек одной транзакцией: все или ни одной. `rows` — [{ row_id, version, values }];
+ * `dryRun` — только проверить. Ответ 200 с ошибками по ячейкам (`errors`), а не HTTP-ошибка: см. PasteResult.
+ */
+export function pasteCells(token, source, { rows, dryRun }) {
+    return apiRequest({
+        path: `/tables/${encodeURIComponent(source)}/paste`, method: "POST", token, body: { rows, dry_run: Boolean(dryRun) },
+    });
+}

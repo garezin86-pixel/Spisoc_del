@@ -5,6 +5,13 @@
 UserCustomTableRowService), поэтому проверки, права по ролям, проверка связей и аудит те же, что при правке в карточке:
 через таблицу обойти защиту CRM нельзя.
 
+Вставка диапазона (`paste`, этап 10) применяет много ячеек теми же путями, но одной транзакцией: «всё или ничего».
+Сервисы коммитят сами, поэтому на время вставки `commit()` сессии превращается во `flush()` (`deferred_commit`), а
+настоящий коммит или откат делает `paste` в конце. Запись идёт только через ORM-объекты сервисов, поэтому аудит,
+версии строк и события `rows_changed` срабатывают так же, как при правке одной ячейки (массовый UPDATE они бы не
+увидели).
+Ошибки собираются по ячейкам, а не по первой; есть хоть одна — откатывается всё. `dry_run` записывает и откатывает.
+
 Версия строки (`_version` из ответа таблицы) защищает от затирания чужой правки: если строку с тех пор меняли — 409.
 Строка блокируется (FOR UPDATE в PostgreSQL) на время «проверил версию → записал», поэтому две одновременные правки
 не пройдут обе. Правка, которая ничего не меняет, версию не трогает.
@@ -22,6 +29,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.db.deferred_commit import deferred_commit
 from src.models.client import ClientModel
 from src.models.deal import DealModel
 from src.models.user import UserModel
@@ -30,7 +38,16 @@ from src.repositories.deal_item_repository import DealItemRepository
 from src.schemas.client import ClientUpdate
 from src.schemas.deal import DealUpdate
 from src.schemas.deal_item import DealItemUpdate
-from src.schemas.tables import CellUpdate, CellUpdateResult, TableFilter
+from src.schemas.tables import (
+    CellUpdate,
+    CellUpdateResult,
+    PasteCode,
+    PasteError,
+    PasteRequest,
+    PasteResult,
+    PasteRow,
+    TableFilter,
+)
 from src.schemas.user_custom_table import UserTableRowUpdate
 from src.services.client_service import ClientService
 from src.services.custom_field_service import CustomFieldService
@@ -44,6 +61,11 @@ from src.services.user_custom_table_row_service import UserCustomTableRowService
 logger = structlog.get_logger()
 
 _CUSTOM_ENTITY_BY_SOURCE = {"clients": "client", "deals": "deal"}
+
+# Код ошибки вставки по статусу сервиса. Ошибка строки целиком (нет строки, её уже изменили) относится ко всем её
+# ячейкам.
+_PASTE_CODES: dict[int, PasteCode] = {403: "forbidden", 404: "not_found", 409: "conflict", 422: "invalid"}
+_PASTE_WHOLE_ROW = (404, 409)
 
 
 def _validated(schema: type[BaseModel], column: ColumnDef, value: Any) -> BaseModel:
@@ -91,14 +113,24 @@ class TableCellService:
         return obj
 
     # ── вход ─────────────────────────────────────────────────────────────────
-    async def update_cell(self, source_key: str, row_id: int, data: CellUpdate, user: UserModel) -> CellUpdateResult:
-        _, columns = await self.query_service.resolve(source_key, user)
-        column = columns.get(data.field)
+    @staticmethod
+    def _editable_column(columns: dict[str, ColumnDef], field: str) -> ColumnDef:
+        column = columns.get(field)
         if column is None:
-            raise HTTPException(422, f"Неизвестная колонка «{data.field}»")
+            raise HTTPException(422, f"Неизвестная колонка «{field}»")
         if column.linked or not column.editable:
             raise HTTPException(422, f"Колонка «{column.label}» только для чтения")
+        return column
 
+    async def update_cell(self, source_key: str, row_id: int, data: CellUpdate, user: UserModel) -> CellUpdateResult:
+        _, columns = await self.query_service.resolve(source_key, user)
+        column = self._editable_column(columns, data.field)
+        await self._apply(source_key, row_id, column, data, user)
+        await logger.ainfo("table_cell_updated", source=source_key, row_id=row_id, field=column.key, user_id=user.id)
+        return await self._result(source_key, row_id, column, user)
+
+    async def _apply(self, source_key: str, row_id: int, column: ColumnDef, data: CellUpdate, user: UserModel) -> None:
+        """Записать значение ячейки через сервис её вида (права, проверки, версия, аудит — как в карточке)."""
         table_id = parse_user_table_source_key(source_key)
         if table_id is not None:
             await self._update_user_table_cell(table_id, row_id, column, data, user)
@@ -126,8 +158,77 @@ class TableCellService:
         else:
             raise HTTPException(422, "В этом источнике правка ячеек не поддерживается")
 
-        await logger.ainfo("table_cell_updated", source=source_key, row_id=row_id, field=column.key, user_id=user.id)
-        return await self._result(source_key, row_id, column, user)
+    # ── вставка диапазона (этап 10) ──────────────────────────────────────────
+    async def paste(self, source_key: str, data: PasteRequest, user: UserModel) -> PasteResult:
+        """Применяет значения ячеек многих строк одной транзакцией. Ошибки — по ячейкам; есть хоть одна, и все записи
+        откатываются. `dry_run` проверяет так же и откатывает всегда: запись, аудит и события не остаются."""
+        _, columns = await self.query_service.resolve(source_key, user)
+        user_id = user.id  # после rollback() объекты сессии устарели: читать их атрибуты уже нельзя
+        errors: list[PasteError] = []
+        try:
+            async with deferred_commit(self.session):
+                for row in data.rows:
+                    errors.extend(await self._paste_row(source_key, columns, row, user))
+        except BaseException:
+            await self.session.rollback()
+            raise
+        cells = sum(len(r.values) for r in data.rows)
+        if errors or data.dry_run:
+            await self.session.rollback()
+        else:
+            await self.session.commit()
+        applied = not errors and not data.dry_run
+        await logger.ainfo(
+            "table_pasted",
+            source=source_key,
+            rows=len(data.rows),
+            cells=cells,
+            errors=len(errors),
+            applied=applied,
+            dry_run=data.dry_run,
+            user_id=user_id,
+        )
+        return PasteResult(
+            source=source_key,
+            dry_run=data.dry_run,
+            valid=not errors,
+            applied=applied,
+            rows=len(data.rows),
+            cells=cells,
+            errors=errors,
+        )
+
+    async def _paste_row(
+        self, source_key: str, columns: dict[str, ColumnDef], row: PasteRow, user: UserModel
+    ) -> list[PasteError]:
+        """Ячейки одной строки по порядку. Версию проверяет только первая записанная ячейка: после неё строка уже
+        изменена нами самими. Нет строки или её уже изменили — ошибка у каждой ячейки строки, остальные не пробуем."""
+        errors: list[PasteError] = []
+        version = row.version
+        fields = list(row.values)
+        for index, field in enumerate(fields):
+            try:
+                column = self._editable_column(columns, field)
+                await self._apply(
+                    source_key,
+                    row.row_id,
+                    column,
+                    CellUpdate(field=field, value=row.values[field], version=version),
+                    user,
+                )
+            except HTTPException as exc:
+                code = _PASTE_CODES.get(exc.status_code)
+                if code is None:
+                    raise
+                failed = fields[index:] if exc.status_code in _PASTE_WHOLE_ROW else [field]
+                errors.extend(
+                    PasteError(row_id=row.row_id, field=f, code=code, message=str(exc.detail)) for f in failed
+                )  # type: ignore[arg-type]
+                if exc.status_code in _PASTE_WHOLE_ROW:
+                    break
+            else:
+                version = None
+        return errors
 
     # ── виды ячеек ───────────────────────────────────────────────────────────
     async def _update_user_table_cell(

@@ -169,3 +169,9 @@
 @media (max-width: 800px) {
   .tbl-report-bar .form-input { flex: 1 1 100%; }
 }
+
+/* Вставка диапазона и массовые правки (этап 10) */
+.tbl-grid td.tbl-range { background: color-mix(in srgb, var(--accent, #4f8cff) 14%, transparent); }
+.tbl-grid td.tbl-selected.tbl-range { background: color-mix(in srgb, var(--accent, #4f8cff) 24%, transparent); }
+.tbl-paste-notes { margin: 0 0 8px; padding-left: 18px; font-size: 0.85rem; color: var(--text-muted); }
+.tbl-paste-errors { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; max-height: 220px; overflow-y: auto; }

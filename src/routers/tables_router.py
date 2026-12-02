@@ -26,6 +26,8 @@ from src.repositories.users_repository import UserRepository
 from src.schemas.tables import (
     CellUpdate,
     CellUpdateResult,
+    PasteRequest,
+    PasteResult,
     SourceSchema,
     TableFilter,
     TableMetaSchema,
@@ -267,3 +269,32 @@ async def update_cell(
     current_user: UserModel = Depends(get_current_user),
 ):
     return await service.update_cell(source, row_id, data, current_user)
+
+
+@router.post(
+    "/{source}/paste",
+    response_model=PasteResult,
+    summary="Вставить диапазон ячеек",
+    description=(
+        "Применяет значения ячеек многих строк **одной транзакцией**: все или ни одной. Тело: `rows` — до 500 строк "
+        "(`row_id`, `version` — `_version` строки из последнего ответа таблицы, `values` — ключ колонки → значение), "
+        "всего не больше 5000 ячеек; `dry_run: true` — только проверить (запись откатывается, аудит и события не "
+        "остаются). Каждая ячейка проходит через те же сервисы, что и правка одной ячейки, поэтому права по ролям, "
+        "проверки, аудит и версии строк те же; колонки только для чтения отклоняются. Ошибки возвращаются **по "
+        "ячейкам** (`errors`: строка, колонка, код `invalid` / `forbidden` / `not_found` / `conflict`, сообщение) "
+        "вместе с ответом 200: есть хоть одна, и не записано ничего (`applied: false`). Версию строки проверяет первая "
+        "её ячейка; строка, которой нет или которую уже изменили, помечается целиком. Подписчики получают одно событие "
+        "`rows_changed` на всю вставку."
+    ),
+    responses={
+        404: {"description": "Источник не найден"},
+        422: {"description": "Слишком много строк или ячеек, повтор строки, неверный формат"},
+    },
+)
+async def paste_cells(
+    source: str,
+    data: PasteRequest,
+    service: TableCellService = Depends(get_cell_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await service.paste(source, data, current_user)

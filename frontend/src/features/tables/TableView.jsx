@@ -7,13 +7,16 @@ import { DataGrid } from "./DataGrid";
 import { CustomFieldsModal } from "./CustomFieldsModal";
 import { FilterBar } from "./FilterBar";
 import { ImportRowsModal } from "./ImportRowsModal";
+import { PasteDialog } from "./PasteDialog";
 import { ReportView } from "./ReportView";
 import { SaveViewModal } from "./SaveViewModal";
 import { TableSettingsModal } from "./TableSettingsModal";
 import { cellKey, createRowQueue, isCellEditable, parseCellInput, patchRow, sameValue, saveCell } from "./cellEdit";
 import { FLUSH_DELAY_MS, addEvent, emptyBatch, mergeRows, planRefresh, pruneToMeta } from "./liveSync";
 import { addUserRow, deleteUserRow, deleteView, getMeta, getRows, getUserTable, listViews, patchCell, updateView } from "./tablesApi";
+import { parseClipboard } from "./clipboard";
 import { entityForSource } from "./customFields";
+import { clearMatrix, errorsByCell, fillDownMatrix, pasteSummary, planPaste } from "./paste";
 import { MODES, canExport, exportFallbackName, exportPath } from "./reports";
 import { NO_VIEW, applyViewToMeta, definitionOf, droppedNotice, isDirty } from "./views";
 import { ViewsBar } from "./ViewsBar";
@@ -56,6 +59,9 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [mode, setMode] = useState(MODES.table); // table | report (сводка, этап 9)
     const [reportKey, setReportKey] = useState(0); // растёт, когда данные изменились и сводку надо перечитать
     const [exporting, setExporting] = useState(false);
+    const [pastePlan, setPastePlan] = useState(null); // план вставки диапазона, ждущий подтверждения (этап 10)
+    const [pasteNotice, setPasteNotice] = useState(null);
+    const pasteMarksRef = useRef([]); // ключи ячеек, подсвеченных ошибками вставки: снимаем при закрытии окна
     const [rowBusy, setRowBusy] = useState(false);
     const [actionError, setActionError] = useState(null);
     const [cellErrors, setCellErrors] = useState({});
@@ -270,6 +276,46 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         }
     };
 
+    // Вставка диапазона из Excel и массовые правки (этап 10): очистка и заполнение вниз идут тем же путём, что вставка.
+    // Одна ячейка в одну — обычная правка; остальное — окно подтверждения, сервер проверяет всё и пишет одной транзакцией.
+    const startBulk = (rect, matrix) => {
+        setPasteNotice(null);
+        setActionError(null);
+        if (Object.keys(pending).length) {
+            setPasteNotice("Дождитесь сохранения предыдущих правок и повторите.");
+            return;
+        }
+        const plan = planPaste({ columns, items: data.items, rect, matrix, isEditable: editable });
+        if (plan.single) {
+            handleEdit(data.items[plan.single.r], columns[plan.single.c], plan.single.raw);
+            return;
+        }
+        if (plan.rows.length === 0 && plan.errors.length === 0) {
+            setPasteNotice(plan.readOnly.length ? `Колонки только для чтения: ${plan.readOnly.join(", ")}.` : "Значения уже такие же: менять нечего.");
+            return;
+        }
+        setPastePlan(plan);
+    };
+    const clearPasteMarks = () => {
+        const marked = pasteMarksRef.current;
+        pasteMarksRef.current = [];
+        if (marked.length) setCellErrors(e => marked.reduce(without, e));
+    };
+    const markPasteErrors = errors => {
+        clearPasteMarks();
+        const marks = errorsByCell(errors);
+        pasteMarksRef.current = Object.keys(marks);
+        if (errors.length) setCellErrors(e => ({ ...e, ...marks }));
+    };
+    const closePaste = () => { clearPasteMarks(); setPastePlan(null); };
+    const pasteDone = result => {
+        const plan = pastePlan;
+        clearPasteMarks();
+        setPastePlan(null);
+        setPasteNotice(pasteSummary(plan, result));
+        setReloadKey(n => n + 1); // свежие значения и версии строк
+    };
+
     // «+ строка» и удаление строки — только своих таблиц; права проверяет сервер, флаги лишь скрывают лишние кнопки
     const addRow = async () => {
         setRowBusy(true);
@@ -428,6 +474,11 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCellErrors({})}>Закрыть</button>
                 </div>
             )}
+            {pasteNotice && (
+                <div className="tbl-hint tbl-view-notice">
+                    {pasteNotice} <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPasteNotice(null)}>Понятно</button>
+                </div>
+            )}
             {actionError && (
                 <div className="alert tbl-cell-alert" role="alert">
                     <span>{actionError}</span>
@@ -450,6 +501,9 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     columns={columns} items={data.items} sort={sort} onSort={changeSort} loading={loading}
                     editable={editable} onEdit={handleEdit} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
                     onEditingChange={handleEditingChange} onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
+                    onPasteText={(rect, text) => startBulk(rect, parseClipboard(text))}
+                    onClearRange={rect => startBulk(rect, clearMatrix(rect))}
+                    onFillDown={rect => startBulk(rect, fillDownMatrix({ columns, items: data.items, rect }))}
                 />
             ))}
 
@@ -460,6 +514,12 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 </div>
             )}
 
+            {pastePlan && (
+                <PasteDialog
+                    token={token} source={source} plan={pastePlan} columns={columns}
+                    onErrors={markPasteErrors} onClose={closePaste} onDone={pasteDone}
+                />
+            )}
             {(dialog === "save-view" || dialog === "rename-view") && (
                 <SaveViewModal
                     token={token} mode={dialog === "rename-view" ? "rename" : "create"} source={source}
