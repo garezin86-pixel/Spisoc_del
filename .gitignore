@@ -56,3 +56,5 @@ spisok-del-lite-crm-plan.md
 
 load-tests
 load-tests/spisoc-del.js
+
+*.dump
