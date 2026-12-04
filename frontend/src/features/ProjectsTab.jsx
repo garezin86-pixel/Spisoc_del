@@ -252,12 +252,11 @@ export function ProjectsTab({ token, canManage, currentUserId, currentRole, onOp
     }
 
     async function toggleProjectTaskStatus(task, newStatus) {
-        const nextIsDone = newStatus === "done";
-        setProjectTasks(prev => prev.map(x => x.id === task.id ? { ...x, status: newStatus, is_done: nextIsDone } : x));
+        setProjectTasks(prev => prev.map(x => x.id === task.id ? { ...x, status: newStatus } : x));
         try {
             await apiRequest({ path: `/tasks/${task.id}/status`, method: "PATCH", token, body: { status: newStatus } });
         } catch {
-            setProjectTasks(prev => prev.map(x => x.id === task.id ? { ...x, status: task.status, is_done: task.is_done } : x));
+            setProjectTasks(prev => prev.map(x => x.id === task.id ? { ...x, status: task.status } : x));
         }
     }
 

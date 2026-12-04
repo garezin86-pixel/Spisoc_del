@@ -1,6 +1,7 @@
 import { StatsDonut } from "../components/StatsDonut";
 import { PRIORITY_COLORS, PRIORITY_LABELS } from "../constants/priority";
 import { ROLE_LABELS } from "../constants/roles";
+import { isTaskDone } from "../constants/status";
 import { ManagerAnalyticsSection } from "./ManagerAnalyticsSection";
 
 function Kpi({ label, value, sub, color }) {
@@ -83,8 +84,8 @@ export function DashboardTab({ stats, loading, username, role, token }) {
                     <div className="st-tasks">
                         {stats.tasks.map(t => (
                             <div key={t.id} className="st-task">
-                                <span aria-hidden="true">{t.is_done ? "✅" : "⏳"}</span>
-                                <span className={`st-task-title${t.is_done ? " done" : ""}`}>{t.title}</span>
+                                <span aria-hidden="true">{isTaskDone(t) ? "✅" : "⏳"}</span>
+                                <span className={`st-task-title${isTaskDone(t) ? " done" : ""}`}>{t.title}</span>
                                 {t.priority && (
                                     <span className="pl-chip" style={{ background: PRIORITY_COLORS[t.priority] + "22", color: PRIORITY_COLORS[t.priority] }}>
                                         {PRIORITY_LABELS[t.priority] ?? t.priority}

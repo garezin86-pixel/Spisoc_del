@@ -120,6 +120,16 @@ async function tryRefreshToken() {
     return _refreshPromise;
 }
 
+// Сессия закончилась: access-токен отклонён, а обновить его не удалось. Вызывающий код получает ошибку и может откатить
+// оптимистичные изменения (раньше apiRequest возвращал null, и откат не срабатывал).
+export class AuthExpiredError extends Error {
+    constructor() {
+        super("Сессия истекла: войдите снова");
+        this.name = "AuthExpiredError";
+        this.status = 401;
+    }
+}
+
 // ─── Основной метод запросов ──────────────────────────────────────────────────
 export async function apiRequest({
     path,
@@ -159,7 +169,7 @@ export async function apiRequest({
             // App.jsx поймёт что token=null и покажет экран логина
             clearTokens();
             window.location.reload();
-            return null;
+            throw new AuthExpiredError();
         }
     }
 

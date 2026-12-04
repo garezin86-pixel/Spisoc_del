@@ -3,10 +3,11 @@ import { StatusMenu } from "./StatusMenu";
 import { UserProfileAvatar } from "./UserProfileAvatar";
 import { ICONS } from "../constants/icons";
 import { PRIORITY_COLORS, PRIORITY_LABELS } from "../constants/priority";
+import { isTaskDone } from "../constants/status";
 
 export function KanbanCard({ task, col, onDragStart, onDragEnd, onChangeStatus, isMoving, isDragging }) {
     const priColor = PRIORITY_COLORS[task.priority] ?? "#3b82f6";
-    const isOverdue = task.deadline && !task.is_done && new Date(task.deadline) < new Date();
+    const isOverdue = task.deadline && !isTaskDone(task) && new Date(task.deadline) < new Date();
 
     return (
         <div

@@ -2,17 +2,18 @@ import { PRIORITY_COLORS, PRIORITY_ICONS, PRIORITY_LABELS } from "../constants/p
 import { formatDeadline } from "../utils/date";
 import { Icon } from "./Icon";
 import { ICONS } from "../constants/icons";
+import { isTaskDone } from "../constants/status";
 import { StatusMenu } from "./StatusMenu";
 import { UserProfileAvatar } from "./UserProfileAvatar";
 
 // Компактная строка списка задач. Клик по названию раскрывает полную карточку (children).
 export function TaskRow({ task, projectName, selected, onToggleSelect, hideSelect, expanded, onToggleExpand, onToggleStatus, children }) {
     const dl = formatDeadline(task.deadline);
-    const open = !task.is_done;
+    const open = !isTaskDone(task);
     const dlClass = dl && open ? (dl.isOverdue ? " overdue" : dl.isToday ? " today" : "") : "";
     const checklist = task.checklist_items || [];
     return (
-        <div className={`tr-item${expanded ? " open" : ""}${task.is_done ? " done" : ""}`}>
+        <div className={`tr-item${expanded ? " open" : ""}${isTaskDone(task) ? " done" : ""}`}>
             <div className="tr-row">
                 {hideSelect ? <span aria-hidden="true" /> : (
                     <input
@@ -42,7 +43,7 @@ export function TaskRow({ task, projectName, selected, onToggleSelect, hideSelec
                     {dl ? <>{dlClass === " overdue" ? "Просрочено · " : dlClass === " today" ? "Сегодня · " : ""}{dl.fmt}</> : <span className="tr-none">Без срока</span>}
                 </span>
                 <div className="tr-status">
-                    <StatusMenu status={task.status || (task.is_done ? "done" : "todo")} onChange={(s) => onToggleStatus(task, s)} />
+                    <StatusMenu status={task.status || "todo"} onChange={(s) => onToggleStatus(task, s)} />
                 </div>
                 <span className="tr-assignee" title={task.user?.username || "Без исполнителя"}>
                     {task.user?.username

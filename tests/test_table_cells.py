@@ -8,7 +8,7 @@
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -115,9 +115,11 @@ async def test_client_cell_validation_and_read_only_columns(client, world):
         resp = await _patch(client, h, "clients", cid, field, value)
         assert resp.status_code == 422, (field, value, resp.text)
     assert (await _patch(client, h, "clients", cid, "status", "inactive")).json()["row"]["status"] == "inactive"
-    assert (await _patch(client, h, "clients", cid, "next_contact_at", "2026-12-01")).json()["row"][
+    # дата следующего контакта не может быть в прошлом, поэтому берём дату от сегодняшней, а не фиксированную
+    future = (date.today() + timedelta(days=30)).isoformat()
+    assert (await _patch(client, h, "clients", cid, "next_contact_at", future)).json()["row"][
         "next_contact_at"
-    ] == "2026-12-01"
+    ] == future
     assert (await _patch(client, h, "clients", cid, "name", "  Новое имя ")).json()["row"]["name"] == "Новое имя"
 
     assert (await _patch(client, h, "clients", cid, "no_such_column", "x")).status_code == 422

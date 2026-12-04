@@ -10,6 +10,7 @@ import { StatusMenu } from "./StatusMenu";
 import { TagsPanel } from "./TagsPanel";
 import { UserProfileAvatar } from "./UserProfileAvatar";
 import { ICONS } from "../constants/icons";
+import { isTaskDone } from "../constants/status";
 import { PRIORITY_COLORS, PRIORITY_LABELS, PRIORITY_ICONS } from "../constants/priority";
 import { formatDeadline } from "../utils/date";
 
@@ -85,12 +86,12 @@ export function TaskCard({ task, groups, users, token, allTags, onTagsCreated, o
                 onMouseEnter={e => e.currentTarget.style.borderColor = "var(--accent)"}
                 onMouseLeave={e => e.currentTarget.style.borderColor = "var(--border)"}
             >
-                <span style={{ fontSize: 15 }}>{task.is_done ? "✅" : "⏳"}</span>
+                <span style={{ fontSize: 15 }}>{isTaskDone(task) ? "✅" : "⏳"}</span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{
                         fontSize: 14, fontWeight: 500,
-                        color: task.is_done ? "var(--text-muted)" : "var(--text)",
-                        textDecoration: task.is_done ? "line-through" : "none",
+                        color: isTaskDone(task) ? "var(--text-muted)" : "var(--text)",
+                        textDecoration: isTaskDone(task) ? "line-through" : "none",
                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                     }}>
                         <span className="task-id">#{task.id}</span> {task.title}
@@ -130,7 +131,7 @@ export function TaskCard({ task, groups, users, token, allTags, onTagsCreated, o
     }
 
     return (
-        <article className={`task-card${task.is_done ? " done-card" : ""}`}>
+        <article className={`task-card${isTaskDone(task) ? " done-card" : ""}`}>
             <div className="task-main-info"> {/* НОВЫЙ ИЗОЛИРУЮЩИЙ КОНТЕЙНЕР ДЛЯ ВЕРХНЕЙ ЧАСТИ */}
                 <div className="task-top">
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -159,9 +160,9 @@ export function TaskCard({ task, groups, users, token, allTags, onTagsCreated, o
                         {task.description && <div className="task-desc">{task.description}</div>}
                         <div className="task-meta-row">
                             {dl && !embedded && (
-                                <span className={`meta-chip${dl.isOverdue && !task.is_done ? " overdue" : dl.isToday && !task.is_done ? " today" : ""}`}>
+                                <span className={`meta-chip${dl.isOverdue && !isTaskDone(task) ? " overdue" : dl.isToday && !isTaskDone(task) ? " today" : ""}`}>
                                     <Icon d={ICONS.clock} />
-                                    {dl.isOverdue && !task.is_done ? "Просрочено: " : dl.isToday && !task.is_done ? "Сегодня: " : ""}
+                                    {dl.isOverdue && !isTaskDone(task) ? "Просрочено: " : dl.isToday && !isTaskDone(task) ? "Сегодня: " : ""}
                                     {dl.fmt}
                                 </span>
                             )}
@@ -214,7 +215,7 @@ export function TaskCard({ task, groups, users, token, allTags, onTagsCreated, o
                     <div className="tk-top-right">
                         {!embedded && (
                             <StatusMenu
-                                status={task.status || (task.is_done ? "done" : "todo")}
+                                status={task.status || "todo"}
                                 onChange={(newStatus) => onToggle(task, newStatus)}
                             />
                         )}

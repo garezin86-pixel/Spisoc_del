@@ -128,7 +128,7 @@ class TaskRepository(AbstractTaskRepository):
                         else_=0,
                     )
                 ).label("pending"),
-            ).where(SpisokModel.user_id == pk)
+            ).where(SpisokModel.user_id == pk, SpisokModel.not_deleted_filter())
         )
         return result.one()
 
@@ -137,13 +137,16 @@ class TaskRepository(AbstractTaskRepository):
             select(
                 func.count(SpisokModel.id).label("total"),
                 func.sum(case((SpisokModel.status == TaskStatus.done, 1), else_=0)).label("done"),
-            ).where(SpisokModel.author_id == pk)
+            ).where(SpisokModel.author_id == pk, SpisokModel.not_deleted_filter())
         )
         return result.one()
 
     async def get_last_appointed_tasks(self, pk: int) -> list[SpisokModel]:
         result = await self.session.execute(
-            select(SpisokModel).where(SpisokModel.user_id == pk).order_by(SpisokModel.created_at.desc()).limit(10)
+            select(SpisokModel)
+            .where(SpisokModel.user_id == pk, SpisokModel.not_deleted_filter())
+            .order_by(SpisokModel.created_at.desc())
+            .limit(10)
         )
         return list(result.scalars().all())
 
@@ -160,7 +163,9 @@ class TaskRepository(AbstractTaskRepository):
 
     async def get_user_tasks(self, user_id: int) -> list[SpisokModel]:
         result = await self.session.execute(
-            select(SpisokModel).where(SpisokModel.user_id == user_id).order_by(SpisokModel.created_at.desc())
+            select(SpisokModel)
+            .where(SpisokModel.user_id == user_id, SpisokModel.not_deleted_filter())
+            .order_by(SpisokModel.created_at.desc())
         )
         return list(result.scalars().all())
 
@@ -171,7 +176,7 @@ class TaskRepository(AbstractTaskRepository):
         status: TaskStatus | None = None,
         exclude_status: TaskStatus | None = None,
     ) -> list[SpisokModel]:
-        query = select(SpisokModel).where(SpisokModel.user_id == user_id)
+        query = select(SpisokModel).where(SpisokModel.user_id == user_id, SpisokModel.not_deleted_filter())
 
         if status is not None:
             query = query.where(SpisokModel.status == status)
@@ -487,6 +492,7 @@ class TaskRepository(AbstractTaskRepository):
                 SpisokModel.deadline >= start,
                 SpisokModel.deadline <= end,
                 SpisokModel.status != TaskStatus.done,
+                SpisokModel.not_deleted_filter(),
             )
         )
         if user_id is not None:
@@ -496,7 +502,9 @@ class TaskRepository(AbstractTaskRepository):
         return result.scalars().all()
 
     async def get_overdue_tasks(self, now: datetime, user_id: Optional[int] = None):
-        query = select(SpisokModel).where(and_(SpisokModel.deadline < now, SpisokModel.status != TaskStatus.done))
+        query = select(SpisokModel).where(
+            and_(SpisokModel.deadline < now, SpisokModel.status != TaskStatus.done, SpisokModel.not_deleted_filter())
+        )
         if user_id is not None:
             query = query.where(SpisokModel.user_id == user_id)
         query = query.order_by(SpisokModel.deadline.asc())
@@ -504,7 +512,7 @@ class TaskRepository(AbstractTaskRepository):
         return result.scalars().all()
 
     async def get_tasks_by_user(self, user_id: int):
-        query = select(SpisokModel).where(SpisokModel.user_id == user_id)
+        query = select(SpisokModel).where(SpisokModel.user_id == user_id, SpisokModel.not_deleted_filter())
         result = await self.session.execute(query)
         return result.scalars().all()
 

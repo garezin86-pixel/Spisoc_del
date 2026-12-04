@@ -17,7 +17,7 @@ import { TaskCard } from "./components/TaskCard";
 import { TrashCard } from "./components/TrashCard";
 import { initialForm } from "./constants/forms";
 import { ICONS } from "./constants/icons";
-import { STATUS_LIST } from "./constants/status";
+import { STATUS_LIST, taskStats } from "./constants/status";
 import { CalendarTab } from "./features/CalendarTab";
 import { ChangePasswordCard } from "./features/ChangePasswordCard";
 import { ClientsTab } from "./features/ClientsTab";
@@ -356,7 +356,7 @@ function App() {
             const pending = pendingStatusRef.current;
             setTasks(extractItems(data).map(t => {
                 const p = pending.get(t.id);
-                return p ? { ...t, status: p.status, is_done: p.status === "done" } : t;
+                return p ? { ...t, status: p.status } : t;
             }));
             setTasksTotal(data?.total ?? 0);
             setTasksPage(page);
@@ -635,11 +635,10 @@ function App() {
 
     async function handleToggleTask(task, newStatus) {
         if (!newStatus) return;
-        const nextIsDone = newStatus === "done";
         const seq = ++statusSeqRef.current;
         pendingStatusRef.current.set(task.id, { status: newStatus, seq });
         setTasks(prev => prev.map(t =>
-            t.id === task.id ? { ...t, status: newStatus, is_done: nextIsDone } : t
+            t.id === task.id ? { ...t, status: newStatus } : t
         ));
         try {
             await apiRequest({
@@ -811,11 +810,7 @@ function App() {
         }
     }
 
-    const stats = useMemo(() => {
-        const total = tasks.length;
-        const done = tasks.filter(t => t.is_done).length;
-        return { total, done, pending: total - done, percent: total > 0 ? Math.round((done / total) * 100) : 0 };
-    }, [tasks]);
+    const stats = useMemo(() => taskStats(tasks), [tasks]);
 
     const tasksTotalPages = Math.ceil((tasksTotal ?? 0) / PAGE_SIZE);
     const trashTotalPages = Math.ceil((trashTotal ?? 0) / PAGE_SIZE);
