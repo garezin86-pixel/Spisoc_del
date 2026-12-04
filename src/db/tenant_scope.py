@@ -25,7 +25,13 @@ ORM-запросу автоматически добавляется `workspace_
 ленивые загрузки связей). Сервисам не нужно фильтровать вручную.
 
 Важные границы (читать перед тем, как на это полагаться):
-  * Fail-open: если workspace не определён ни в session.info, ни в
+  * Режим TENANT_SCOPE_MODE (off | log | strict, по умолчанию log) решает, что
+    делать с запросом к tenant-таблице, когда workspace не определён и сессия не
+    помечена платформенной (platform_context / mark_session_platform):
+    off — молча без фильтра (как раньше), log — то же + warning с местом вызова
+    (один раз на место), strict — WorkspaceScopeError (fail-closed). Платформенные
+    пути (планировщик, SQLAdmin, вход) должны явно входить в platform_context().
+  * Fail-open (режимы off и log): если workspace не определён ни в session.info, ни в
     контексте (см. workspace_context ниже) — фильтра нет. Так работают
     логин, планировщик, SQLAdmin и сам get_current_user (он загружает
     пользователя ДО того, как узнает его workspace). Telegram-бот
@@ -41,7 +47,10 @@ ORM-запросу автоматически добавляется `workspace_
     в нескольких workspace, начали бы получать пустые выборки.
 """
 
+import logging
+import os
 import threading
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -110,8 +119,79 @@ def current_workspace_id() -> int | None:
     return _current_workspace.get()
 
 
+_logger = logging.getLogger(__name__)
+
+
+class WorkspaceScopeError(RuntimeError):
+    """Запрос к tenant-таблице без workspace-контекста в режиме strict."""
+
+
+# Платформенный режим: сессии внутри блока сознательно видят все компании
+# (планировщик, SQLAdmin, вход, глобальные lookup-ы бота). В отличие от
+# workspace_id=None это явный флаг, а не «забыли привязать».
+_platform_mode: ContextVar[bool] = ContextVar("platform_mode", default=False)
+
+
+@contextmanager
+def platform_context() -> Iterator[None]:
+    """Все сессии, открытые внутри блока, — платформенные (без фильтра по workspace)."""
+    token = _platform_mode.set(True)
+    try:
+        yield
+    finally:
+        _platform_mode.reset(token)
+
+
+def mark_session_platform(session: Session | AsyncSession) -> None:
+    """Помечает одну сессию платформенной (для кода, где контекстный менеджер неудобен)."""
+    sync_session = session.sync_session if isinstance(session, AsyncSession) else session
+    sync_session.info["platform"] = True
+
+
+SCOPE_MODE_ENV = "TENANT_SCOPE_MODE"
+_MODES = ("off", "log", "strict")
+_DEFAULT_MODE = "log"
+_reported_sites: set[str] = set()
+_MAX_REPORTED_SITES = 500
+
+
+def scope_mode() -> str:
+    """Текущий режим; читается при каждом запросе, чтобы тесты могли переключать его."""
+    mode = os.environ.get(SCOPE_MODE_ENV, _DEFAULT_MODE).strip().lower()
+    return mode if mode in _MODES else _DEFAULT_MODE
+
+
+def _call_site() -> str:
+    """Первый кадр стека из src/, не относящийся к этому модулю (для логов)."""
+    for frame in reversed(traceback.extract_stack()):
+        name = frame.filename.replace("\\", "/")
+        if "/src/" in name and not name.endswith("/db/tenant_scope.py"):
+            return f"{name.rsplit('/src/', 1)[-1]}:{frame.lineno} in {frame.name}"
+    return "unknown"
+
+
+def _report_unscoped(state: ORMExecuteState) -> None:
+    mode = scope_mode()
+    if mode == "off":
+        return
+    entities = ", ".join(sorted(m.class_.__name__ for m in state.all_mappers if issubclass(m.class_, TenantMixin)))
+    site = _call_site()
+    if mode == "strict":
+        raise WorkspaceScopeError(
+            f"Запрос к tenant-таблицам ({entities}) без workspace-контекста: {site}. "
+            "Привяжите сессию к workspace или используйте platform_context()."
+        )
+    if site not in _reported_sites and len(_reported_sites) < _MAX_REPORTED_SITES:
+        _reported_sites.add(site)
+        _logger.warning("tenant-scope: запрос без workspace-контекста (%s) в %s", entities, site)
+
+
 def _effective_workspace(session: Session) -> int | None:
-    return session.info.get("workspace_id") or _current_workspace.get()
+    # Явная проверка на None: workspace_id=0 не должен молча превращаться в «нет контекста».
+    workspace_id = session.info.get("workspace_id")
+    if workspace_id is None:
+        workspace_id = _current_workspace.get()
+    return workspace_id
 
 
 def _set_test_default_workspace(workspace_id: int | None) -> None:
@@ -155,6 +235,13 @@ def _scope_orm_execute(state: ORMExecuteState) -> None:
         return
     workspace_id = _effective_workspace(state.session)
     if workspace_id is None:
+        if (
+            not state.is_insert
+            and not _platform_mode.get()
+            and not state.session.info.get("platform")
+            and any(issubclass(m.class_, TenantMixin) for m in state.all_mappers)
+        ):
+            _report_unscoped(state)
         return
     from src.models.audit import (
         AuditLog,

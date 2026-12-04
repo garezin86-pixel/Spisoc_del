@@ -7,7 +7,13 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.security import hash_password
-from src.db.tenant_scope import set_session_workspace
+from src.db.tenant_scope import (
+    SKIP_WORKSPACE_SCOPE,
+    WorkspaceScopeError,
+    mark_session_platform,
+    platform_context,
+    set_session_workspace,
+)
 from src.models import SpisokModel, UserModel
 from src.models.project import ProjectModel
 from src.models.workspace import WorkspaceModel
@@ -104,7 +110,7 @@ async def test_update_and_delete_cannot_touch_other_workspace(two_workspaces):
 
 
 async def test_session_without_workspace_is_unscoped(two_workspaces):
-    """Документируем fail-open: логин/бот/планировщик пока видят всё."""
+    """Документируем fail-open в режиме по умолчанию (log): логин/бот/планировщик видят всё."""
     maker, ids = two_workspaces
     async with maker() as s:
         assert await s.get(UserModel, ids["ua"]) is not None
@@ -120,3 +126,87 @@ async def test_autofill_and_scope_work_together(two_workspaces):
         assert p.workspace_id == ids["b"]
     async with _scoped(maker, ids["a"]) as s:
         assert (await s.execute(select(ProjectModel))).first() is None
+
+
+# --- TENANT_SCOPE_MODE: fail-closed для сессий без workspace-контекста -------------------
+
+
+async def test_default_mode_logs_but_does_not_block(two_workspaces, monkeypatch, caplog):
+    monkeypatch.delenv("TENANT_SCOPE_MODE", raising=False)
+    from src.db import tenant_scope
+
+    tenant_scope._reported_sites.clear()
+    maker, ids = two_workspaces
+    with caplog.at_level("WARNING", logger="src.db.tenant_scope"):
+        async with maker() as s:
+            assert len((await s.execute(select(UserModel))).scalars().all()) >= 2
+    assert any("tenant-scope" in r.getMessage() for r in caplog.records)
+
+
+async def test_off_mode_is_silent(two_workspaces, monkeypatch, caplog):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "off")
+    maker, _ = two_workspaces
+    with caplog.at_level("WARNING", logger="src.db.tenant_scope"):
+        async with maker() as s:
+            await s.execute(select(UserModel))
+    assert not [r for r in caplog.records if "tenant-scope" in r.getMessage()]
+
+
+async def test_strict_blocks_unscoped_tenant_query(two_workspaces, monkeypatch):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "strict")
+    maker, ids = two_workspaces
+    async with maker() as s:
+        with pytest.raises(WorkspaceScopeError):
+            await s.execute(select(UserModel))
+        with pytest.raises(WorkspaceScopeError):
+            await s.execute(update(SpisokModel).values(title="x"))
+
+
+async def test_strict_allows_scoped_session(two_workspaces, monkeypatch):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "strict")
+    maker, ids = two_workspaces
+    async with _scoped(maker, ids["a"]) as s:
+        rows = (await s.execute(select(SpisokModel))).scalars().all()
+        assert [r.id for r in rows] == [ids["ta"]]
+
+
+async def test_strict_allows_platform_context_and_marked_session(two_workspaces, monkeypatch):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "strict")
+    maker, ids = two_workspaces
+    with platform_context():
+        async with maker() as s:
+            assert (await s.get(UserModel, ids["ua"])) is not None
+            assert (await s.get(UserModel, ids["ub"])) is not None
+    async with maker() as s:
+        mark_session_platform(s)
+        assert len((await s.execute(select(SpisokModel))).scalars().all()) == 2
+    # после выхода из platform_context защита снова действует
+    async with maker() as s:
+        with pytest.raises(WorkspaceScopeError):
+            await s.execute(select(SpisokModel))
+
+
+async def test_strict_allows_explicit_skip_option(two_workspaces, monkeypatch):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "strict")
+    maker, ids = two_workspaces
+    async with maker() as s:
+        n = (
+            await s.execute(
+                select(func.count()).select_from(UserModel).execution_options(**{SKIP_WORKSPACE_SCOPE: True})
+            )
+        ).scalar_one()
+        assert n >= 2
+
+
+async def test_strict_does_not_touch_non_tenant_tables(two_workspaces, monkeypatch):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "strict")
+    maker, ids = two_workspaces
+    async with maker() as s:
+        assert (await s.execute(select(WorkspaceModel))).scalars().all()
+
+
+async def test_unknown_mode_falls_back_to_log(two_workspaces, monkeypatch):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "bogus")
+    maker, _ = two_workspaces
+    async with maker() as s:
+        await s.execute(select(UserModel))  # не падает
