@@ -12,7 +12,7 @@ from src.core.constants import (
 )
 from src.core.exceptions import current_admin, no_access, unauthorized, user_not_found
 from src.db import SessionDep
-from src.db.tenant_scope import set_session_workspace
+from src.db.tenant_scope import platform_context, set_session_workspace
 from src.models.enums import PatScope
 from src.models.user import UserModel, UserRole
 from src.services.pat_service import TOKEN_PREFIX, authenticate_by_pat
@@ -85,7 +85,9 @@ async def get_current_user(
         unauthorized(INVALID_EXPIRED_TOKEN)
         raise
 
-    user = await session.get(UserModel, user_id)
+    # Компания пользователя ещё неизвестна (узнаём её из самой записи), поэтому поиск по id — платформенный запрос.
+    with platform_context():
+        user = await session.get(UserModel, user_id)
     if not user:
         user_not_found(USER_NOT_FOUND)
         raise

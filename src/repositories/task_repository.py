@@ -16,7 +16,7 @@ class TaskRepository(AbstractTaskRepository):
         self.session = session
 
     async def get_all(self) -> list[SpisokModel]:
-        result = await self.session.execute(select(SpisokModel))
+        result = await self.session.execute(select(SpisokModel).where(SpisokModel.not_deleted_filter()))
         return list(result.scalars().all())
 
     async def get_by_id(self, task_id: int) -> SpisokModel | None:
@@ -141,12 +141,12 @@ class TaskRepository(AbstractTaskRepository):
         )
         return result.one()
 
-    async def get_last_appointed_tasks(self, pk: int) -> list[SpisokModel]:
+    async def get_last_appointed_tasks(self, pk: int, limit: int = 10) -> list[SpisokModel]:
         result = await self.session.execute(
             select(SpisokModel)
             .where(SpisokModel.user_id == pk, SpisokModel.not_deleted_filter())
             .order_by(SpisokModel.created_at.desc())
-            .limit(10)
+            .limit(limit)
         )
         return list(result.scalars().all())
 
@@ -482,6 +482,7 @@ class TaskRepository(AbstractTaskRepository):
             SpisokModel.reminder_sent.is_(False),
             SpisokModel.status != TaskStatus.done,
             SpisokModel.user_id.isnot(None),
+            SpisokModel.not_deleted_filter(),
         )
         result = await self.session.execute(query)
         return result.scalars().all()
@@ -525,7 +526,7 @@ class TaskRepository(AbstractTaskRepository):
                 selectinload(SpisokModel.group),
                 selectinload(SpisokModel.project),
             )
-            .where(SpisokModel.id == task_id)
+            .where(SpisokModel.id == task_id, SpisokModel.not_deleted_filter())
         )
         result = await self.session.execute(query)
         return result.scalar_one_or_none()

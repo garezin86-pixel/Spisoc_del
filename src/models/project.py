@@ -73,11 +73,14 @@ class ProjectModel(TenantMixin, Base):
     )
 
     # Задачи проекта (при удалении проекта — задачи тоже удаляются)
+    # Не selectin: жадная загрузка тянула каскадом все задачи проектов при каждой загрузке пользователя/проекта/тега
+    # (на 60 000 задач в проектах обычный запрос занимал секунды). Нужное грузится запросами:
+    # ProjectRepository.task_counts, recent_tasks, has_task_assigned.
     tasks: Mapped[list["SpisokModel"]] = relationship(
         "SpisokModel",
         back_populates="project",
         cascade="all, delete-orphan",
-        lazy="selectin",
+        lazy="select",
     )
 
     __table_args__ = (

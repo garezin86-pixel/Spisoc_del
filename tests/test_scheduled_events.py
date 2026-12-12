@@ -233,3 +233,36 @@ async def test_only_managers_delete_softly(client, world):
     async with maker() as s:
         row = (await s.execute(select(ScheduledEventModel).where(ScheduledEventModel.id == event["id"]))).scalar_one()
     assert row.deleted_at is not None
+
+
+# ── события удалённого клиента ───────────────────────────────────────────────
+async def test_events_of_deleted_client_are_hidden_and_not_editable(client, world):
+    """Клиент ушёл в корзину — его события не остаются в календаре (напоминания о них и так не приходили)."""
+    _, ids, logins = world
+    h = await _headers(client, logins, "a_admin")
+    first = (await _create(client, h, ids["ca"], title="Уйдёт вместе с клиентом")).json()
+    second = (await _create(client, h, ids["ca"], title="И это тоже")).json()
+    before = (await client.get("/api/events", headers=h)).json()
+    assert {first["id"], second["id"]} <= {e["id"] for e in before["items"]}
+
+    assert (await client.delete(f"/api/clients/{ids['ca']}", headers=h)).status_code == 200
+
+    after = (await client.get("/api/events", headers=h)).json()
+    assert not {first["id"], second["id"]} & {e["id"] for e in after["items"]}
+    assert after["total"] == before["total"] - 2
+    assert (await client.patch(f"/api/events/{first['id']}", json={"title": "x"}, headers=h)).status_code == 404
+
+
+async def test_deleting_one_client_keeps_events_of_other_clients(client, world):
+    _, ids, logins = world
+    h = await _headers(client, logins, "a_admin")
+    other = await client.post("/api/clients", json={"name": "Второй клиент"}, headers=h)
+    assert other.status_code == 201, other.text
+    doomed = (await _create(client, h, ids["ca"], title="Уйдёт")).json()
+    kept = (await _create(client, h, other.json()["id"], title="Останется")).json()
+
+    assert (await client.delete(f"/api/clients/{ids['ca']}", headers=h)).status_code == 200
+
+    listed = {e["id"] for e in (await client.get("/api/events", headers=h)).json()["items"]}
+    assert kept["id"] in listed
+    assert doomed["id"] not in listed

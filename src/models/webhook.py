@@ -35,6 +35,11 @@ class WebhookModel(TenantMixin, Base):
 
     __tablename__ = "webhooks"
 
+    __table_args__ = (
+        sa.Index("ix_webhooks_user_id", "user_id"),
+        sa.Index("ix_webhooks_user_active", "user_id", "is_active"),
+    )
+
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     url: Mapped[str] = mapped_column(String(2000), nullable=False)

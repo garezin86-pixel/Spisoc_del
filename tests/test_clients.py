@@ -79,11 +79,34 @@ async def test_manager_creates_client_and_becomes_owner(client, world):
     assert body["owner_id"] == ids["a_manager"]
 
 
-async def test_plain_user_cannot_create(client, world):
-    _, _, logins = world
+async def test_plain_user_can_create_and_becomes_owner(client, world):
+    _, ids, logins = world
     h = await _headers(client, logins, "owner")
-    resp = await client.post("/api/clients", json={"name": "X"}, headers=h)
-    assert resp.status_code == 403
+    resp = await client.post("/api/clients", json={"name": "Новый от обычного"}, headers=h)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["owner_id"] == ids["owner"]
+
+
+async def test_plain_user_may_name_himself_owner_but_not_someone_else(client, world):
+    _, ids, logins = world
+    h = await _headers(client, logins, "owner")
+    mine = await client.post("/api/clients", json={"name": "Мой", "owner_id": ids["owner"]}, headers=h)
+    assert mine.status_code == 201, mine.text
+    other = await client.post("/api/clients", json={"name": "Чужому", "owner_id": ids["a_manager"]}, headers=h)
+    assert other.status_code == 403
+
+
+async def test_manager_can_still_assign_owner_on_create(client, world):
+    _, ids, logins = world
+    h = await _headers(client, logins, "a_manager")
+    resp = await client.post("/api/clients", json={"name": "Назначено", "owner_id": ids["owner"]}, headers=h)
+    assert resp.status_code == 201 and resp.json()["owner_id"] == ids["owner"]
+
+
+async def test_plain_user_still_cannot_delete_or_import_clients(client, world):
+    _, ids, logins = world
+    h = await _headers(client, logins, "owner")
+    assert (await client.delete(f"/api/clients/{ids['ca']}", headers=h)).status_code == 403
 
 
 async def test_duplicate_names_allowed(client, world):

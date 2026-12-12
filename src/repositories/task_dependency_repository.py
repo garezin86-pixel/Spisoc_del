@@ -31,11 +31,12 @@ class TaskDependencyRepository:
         await self.session.commit()
 
     async def get_blockers(self, task_id: int) -> list[SpisokModel]:
-        """Задачи, которые блокируют task_id (должны закрыться раньше него)."""
+        """Задачи, которые блокируют task_id (должны закрыться раньше него). Удалённые (в корзине) не в счёт:
+        иначе задача в корзине навсегда запрещала бы закрыть зависимую; при восстановлении блокер возвращается."""
         result = await self.session.execute(
             select(SpisokModel)
             .join(TaskDependencyModel, TaskDependencyModel.blocker_task_id == SpisokModel.id)
-            .where(TaskDependencyModel.blocked_task_id == task_id)
+            .where(TaskDependencyModel.blocked_task_id == task_id, SpisokModel.not_deleted_filter())
             .options(selectinload(SpisokModel.author), selectinload(SpisokModel.user))
         )
         return list(result.scalars().all())
@@ -50,7 +51,7 @@ class TaskDependencyRepository:
         result = await self.session.execute(
             select(SpisokModel)
             .join(TaskDependencyModel, TaskDependencyModel.blocked_task_id == SpisokModel.id)
-            .where(TaskDependencyModel.blocker_task_id == task_id)
+            .where(TaskDependencyModel.blocker_task_id == task_id, SpisokModel.not_deleted_filter())
             .options(selectinload(SpisokModel.author), selectinload(SpisokModel.user))
         )
         return list(result.scalars().all())

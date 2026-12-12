@@ -74,9 +74,8 @@ def _is_manager(user) -> bool:
     return user.role in (UserRole.admin, UserRole.manager)
 
 
-def _fmt_project_short(p, idx: int) -> str:
-    done = sum(1 for t in p.tasks if t.status and t.status.value == "done")
-    total = len(p.tasks)
+def _fmt_project_short(p, idx: int, counts: tuple[int, int] = (0, 0)) -> str:
+    total, done = counts
     pct = round(done / total * 100) if total else 0
     return (
         f"{idx}. <b>{p.name}</b> 🆔{p.id}\n   📋 Задач: {total}  ✅ {done} ({pct}%)\n   👥 Участников: {len(p.members)}"
@@ -92,9 +91,8 @@ _TASK_STATUS_EMOJI = {
 }
 
 
-def _fmt_project_full(p) -> str:
-    done = sum(1 for t in p.tasks if t.status and t.status.value == "done")
-    total = len(p.tasks)
+def _fmt_project_full(p, counts: tuple[int, int] = (0, 0), recent_tasks=()) -> str:
+    total, done = counts
     pct = round(done / total * 100) if total else 0
 
     members_str = ", ".join(f"@{m.username}" for m in p.members) or "нет участников"
@@ -103,7 +101,7 @@ def _fmt_project_full(p) -> str:
 
     # последние 10 задач
     tasks_lines = []
-    for t in sorted(p.tasks, key=lambda x: x.created_at or 0, reverse=True)[:10]:
+    for t in recent_tasks:
         st = _TASK_STATUS_EMOJI.get(t.status.value if t.status else "todo", "⏳")
         tasks_lines.append(f"  {st} {t.title} (#{t.id})")
     tasks_str = "\n".join(tasks_lines) if tasks_lines else "  нет задач"
@@ -174,6 +172,7 @@ async def projects_list(message: Message, state: FSMContext):
             await message.answer("❌ У вас нет доступа.")
             return
         projects, total = await make_project_service(uow).get_projects(user, offset=0, limit=PAGE_SIZE)
+        counts = await ProjectRepository(uow.session).task_counts([p.id for p in projects])
 
     if not projects:
         await message.answer("📭 У вас нет проектов.")
@@ -181,7 +180,7 @@ async def projects_list(message: Message, state: FSMContext):
 
     lines = [f"📁 <b>Проекты</b> (всего: {total})\n"]
     for i, p in enumerate(projects, 1):
-        lines.append(_fmt_project_short(p, i))
+        lines.append(_fmt_project_short(p, i, counts.get(p.id, (0, 0))))
 
     await message.answer("\n\n".join(lines), parse_mode="HTML")
 
@@ -218,7 +217,10 @@ async def projects_view(message: Message, state: FSMContext):
             return
         try:
             project = await make_project_service(uow).get_project(project_id, user)
-            await message.answer(_fmt_project_full(project), parse_mode="HTML")
+            repo = ProjectRepository(uow.session)
+            counts = (await repo.task_counts([project.id])).get(project.id, (0, 0))
+            recent = await repo.recent_tasks(project.id, limit=10)
+            await message.answer(_fmt_project_full(project, counts, recent), parse_mode="HTML")
         except Exception as e:
             await message.answer(f"❌ {e}")
 

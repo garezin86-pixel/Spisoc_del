@@ -79,7 +79,7 @@ body,
   width: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter Variable', 'Inter', sans-serif;
   font-size: 15px;
   line-height: 1.6;
 }
@@ -132,7 +132,7 @@ h1,
 h2,
 h3,
 h4 {
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter Variable', 'Inter', sans-serif;
 }
 
 /* ─── Layout ─── */
@@ -161,7 +161,7 @@ h4 {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter Variable', 'Inter', sans-serif;
   font-weight: 800;
   font-size: 28px;
   color: #fff;
@@ -170,7 +170,7 @@ h4 {
 }
 
 .brand-name {
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter Variable', 'Inter', sans-serif;
   font-weight: 800;
   font-size: 1.2rem;
   letter-spacing: 0.02em;
@@ -212,7 +212,7 @@ h4 {
 }
 
 .auth-title {
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter Variable', 'Inter', sans-serif;
   font-size: 2rem;
   font-weight: 800;
   margin-bottom: 6px;
@@ -394,7 +394,7 @@ textarea {
 }
 
 .stat-value {
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter Variable', 'Inter', sans-serif;
   font-size: 1.8rem;
   font-weight: 800;
   line-height: 1;
@@ -1117,7 +1117,7 @@ textarea {
   border-radius: 10px;
   background: linear-gradient(135deg, var(--accent), #5b4fd4);
   color: #fff;
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter Variable', 'Inter', sans-serif;
   font-weight: 700;
   font-size: 0.9rem;
   display: flex;

@@ -297,3 +297,59 @@ async def test_state_unchanged_by_reads(client, world):
     async with maker() as s:
         names = (await s.execute(select(ClientModel.name).order_by(ClientModel.id))).scalars().all()
     assert names == ["Ромашка", "Лютик"]
+
+
+async def test_deep_pages_match_plain_paging(client, world, monkeypatch):
+    """Глубокие страницы читаются в два шага (id, потом значения): результат должен совпадать с обычной выдачей
+    для любой страницы, сортировки и фильтра, в том числе за последней страницей."""
+    from src.services import table_query_service
+
+    maker, ids, logins = world
+    async with maker() as s:
+        s.add_all(
+            [
+                ClientModel(
+                    name=f"Клиент {i:02d}",
+                    workspace_id=ids["a"],
+                    owner_id=ids["a_manager"] if i % 3 else None,
+                    status="active" if i % 2 else "inactive",
+                )
+                for i in range(23)
+            ]
+        )
+        await s.commit()
+    h = await _headers(client, logins, "a_manager")
+
+    async def fetch(**params):
+        resp = await client.get(
+            "/api/tables/clients/rows", params=_q(columns="name,status,owner_name", **params), headers=h
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    cases = [
+        {},
+        {"sort": [{"field": "name", "direction": "desc"}]},
+        {"sort": [{"field": "status", "direction": "asc"}]},  # много одинаковых значений: порядок решает id
+        {
+            "sort": [{"field": "owner_name", "direction": "asc"}],
+            "filters": [{"field": "status", "op": "eq", "value": "active"}],
+        },
+    ]
+    for base in cases:
+        for page in (1, 2, 3, 6, 9):  # 9-я страница по 3 строки уже за последней
+            monkeypatch.setattr(table_query_service, "DEEP_PAGE_OFFSET", 10**9)  # только обычный путь
+            plain = await fetch(page=page, size=3, **base)
+            monkeypatch.setattr(table_query_service, "DEEP_PAGE_OFFSET", 0)  # всегда в два шага
+            two_step = await fetch(page=page, size=3, **base)
+            assert two_step == plain, (base, page)
+
+
+async def test_two_step_paging_beyond_last_page_is_empty(client, world, monkeypatch):
+    from src.services import table_query_service
+
+    monkeypatch.setattr(table_query_service, "DEEP_PAGE_OFFSET", 0)
+    _, _, logins = world
+    h = await _headers(client, logins, "a_manager")
+    resp = await client.get("/api/tables/clients/rows", params=_q(page=50, size=10), headers=h)
+    assert resp.status_code == 200 and resp.json()["items"] == []

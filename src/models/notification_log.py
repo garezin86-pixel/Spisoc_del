@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db import Base
@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 class NotificationLogModel(Base):
     __tablename__ = "notification_logs"
+
+    __table_args__ = (Index("ix_notification_logs_user_is_read", "user_id", "is_read"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))

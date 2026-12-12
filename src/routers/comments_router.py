@@ -4,6 +4,7 @@ from src.core.dependencies import get_current_user
 from src.core.limiter import limiter
 from src.db import SessionDep
 from src.models.user import UserModel
+from src.repositories.groups_repository import GroupRepository
 from src.repositories.other_repositories import CommentRepository
 from src.repositories.task_repository import TaskRepository
 from src.schemas.comment import CommentCreate, CommentResponse
@@ -61,6 +62,7 @@ async def create_comment(
         task_repo=TaskRepository(session),
         comment_repo=CommentRepository(session),
         session=session,
+        group_repo=GroupRepository(session),
     ).add_comment(task_id, data, current_user)
 
 
@@ -89,6 +91,7 @@ async def get_comment_task(
         task_repo=TaskRepository(session),
         comment_repo=CommentRepository(session),
         session=session,
+        group_repo=GroupRepository(session),
     )
     comments, total = await service.get_by_task_paginated(
         task_id=task_id,

@@ -167,6 +167,25 @@ class TaskService:
         if await ClientRepository(self.session).get_by_id(client_id) is None:
             not_found("Клиент не найден")
 
+    async def _only_visible_to(self, viewer: UserModel, tasks: list, limit: int = 10) -> list:
+        """Первые limit задач из списка, которые viewer вправе открыть (правило то же, что у самой задачи)."""
+        group_users: dict[int, list] = {}
+
+        class _GroupCache:  # состав группы запрашиваем один раз на группу, а не на каждую задачу
+            @staticmethod
+            async def get_group_users(group_id: int):
+                if group_id not in group_users:
+                    group_users[group_id] = await self.group_repo.get_group_users(group_id)
+                return group_users[group_id]
+
+        visible = []
+        for task in tasks:
+            if await can_edit_task(task, viewer, _GroupCache()):
+                visible.append(task)
+                if len(visible) == limit:
+                    break
+        return visible
+
     @staticmethod
     def _next_deadline(current_deadline: datetime | None, rule: RecurrenceRule) -> datetime | None:
         """Вычисляет дедлайн следующего повторения.
@@ -529,8 +548,12 @@ class TaskService:
 
     # ── Вспомогательные ───────────────────────────────────────────────────────
 
-    async def get_user_stats(self, pk: int) -> dict:
+    async def get_user_stats(self, pk: int, viewer: UserModel | None = None) -> dict:
         """Возвращает агрегированную статистику задач пользователя.
+
+        viewer — тот, кто смотрит статистику. Счётчики общие для компании, а названия последних задач показываются
+        только те, которые сам viewer вправе открыть (автор, исполнитель, участник группы, admin и manager). Без
+        viewer (Telegram-бот, админка) список не ограничивается.
 
         Зачем: используется в Telegram-боте и admin-панели для отображения
         дашборда пользователя без отдельного API-эндпоинта.
@@ -541,7 +564,11 @@ class TaskService:
         stats = await self.task_repo.get_assigned_tasks(pk)
 
         authored = await self.task_repo.get_created_tasks_stats(pk)
-        recent_tasks = await self.task_repo.get_last_appointed_tasks(pk)
+        if viewer is None:
+            recent_tasks = await self.task_repo.get_last_appointed_tasks(pk)
+        else:
+            candidates = await self.task_repo.get_last_appointed_tasks(pk, limit=50)
+            recent_tasks = await self._only_visible_to(viewer, candidates)
         total = stats.total or 0
         done = stats.done or 0
         return {

@@ -28,6 +28,18 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+# Индексы по выражениям (GIN + to_tsvector): Alembic не умеет надёжно сравнивать выражение из модели с тем,
+# что PostgreSQL нормализует при создании индекса (приводит типы, расставляет скобки), и каждый раз
+# предлагал «изменить» его. Индекс объявлен в модели и создаётся миграцией; из сравнения исключён.
+EXPRESSION_INDEXES_NOT_COMPARED = {"ix_spisok_del_title_description_gin"}
+
+
+def include_object(obj, name, type_, reflected, compare_to) -> bool:
+    if type_ == "index" and name in EXPRESSION_INDEXES_NOT_COMPARED:
+        return False
+    return True
+
+
 def get_database_url() -> str:
     url = os.getenv("DATABASE_URL") or config.get_main_option("sqlalchemy.url")
     return url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
@@ -55,6 +67,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -82,6 +95,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            include_object=include_object,
             compare_type=True,
         )
 

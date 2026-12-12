@@ -1,3 +1,4 @@
+import "@fontsource-variable/inter/wght.css"; // шрифт Inter внутри сборки: без запросов к Google Fonts
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";

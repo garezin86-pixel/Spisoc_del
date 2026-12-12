@@ -36,12 +36,16 @@ class CommentRepository(AbstractCommentRepository):
                 selectinload(CommentModel.user),
                 selectinload(CommentModel.task),
             )
-            .where(CommentModel.task_id == task_id)
+            .where(CommentModel.task_id == task_id, CommentModel.not_deleted_filter())
         )
         return list(result.scalars().all())
 
     async def select_query(self, task_id: int):
-        query = select(CommentModel).where(CommentModel.task_id == task_id).options(selectinload(CommentModel.user))
+        query = (
+            select(CommentModel)
+            .where(CommentModel.task_id == task_id, CommentModel.not_deleted_filter())
+            .options(selectinload(CommentModel.user))
+        )
         return query
 
     async def get_total_tasks(self, query):
@@ -74,7 +78,7 @@ class NotificationRepository(AbstractNotificationRepository):
     async def get_task_with_relations(self, task_id: int) -> SpisokModel | None:
         stmt = (
             select(SpisokModel)
-            .where(SpisokModel.id == task_id)
+            .where(SpisokModel.id == task_id, SpisokModel.not_deleted_filter())
             .options(
                 selectinload(SpisokModel.user),
                 selectinload(SpisokModel.group).selectinload(GroupModel.users),
@@ -246,7 +250,7 @@ class NotificationRepository(AbstractNotificationRepository):
 
     async def get_tasks_by_deadline_window(self, start: datetime, end: datetime, user_id: Optional[int] = None):
         """Поиск задач по окну дедлайна"""
-        query = select(SpisokModel).where(SpisokModel.deadline.between(start, end))
+        query = select(SpisokModel).where(SpisokModel.deadline.between(start, end), SpisokModel.not_deleted_filter())
 
         if user_id:
             query = query.where(SpisokModel.user_id == user_id)
@@ -256,7 +260,9 @@ class NotificationRepository(AbstractNotificationRepository):
 
     async def get_overdue_tasks(self, now: datetime, user_id: Optional[int] = None):
         """Поиск просроченных задач"""
-        query = select(SpisokModel).where(SpisokModel.deadline < now, SpisokModel.status != TaskStatus.done)
+        query = select(SpisokModel).where(
+            SpisokModel.deadline < now, SpisokModel.status != TaskStatus.done, SpisokModel.not_deleted_filter()
+        )
 
         if user_id:
             query = query.where(SpisokModel.user_id == user_id)
@@ -543,7 +549,7 @@ class StatsRepository(AbstractStatsRepository):
                 func.count(SpisokModel.id).label("total_tasks"),
                 func.sum(case((SpisokModel.status == TaskStatus.done, 1), else_=0)).label("done_tasks"),
                 func.sum(case((SpisokModel.status != TaskStatus.done, 1), else_=0)).label("pending_tasks"),
-            )
+            ).where(SpisokModel.not_deleted_filter())
         )
         return result.one()
 
@@ -552,7 +558,9 @@ class StatsRepository(AbstractStatsRepository):
         return result.scalar() or 0
 
     async def get_comments_count(self) -> int:
-        result = await self.session.execute(select(func.count(CommentModel.id)))
+        result = await self.session.execute(
+            select(func.count(CommentModel.id)).where(CommentModel.not_deleted_filter())
+        )
         return result.scalar() or 0
 
     async def check_connection(self) -> None:

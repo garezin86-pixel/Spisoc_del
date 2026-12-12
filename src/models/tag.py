@@ -1,7 +1,7 @@
 # src/models/tag.py
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Column, ForeignKey, String, Table
+from sqlalchemy import Column, ForeignKey, Index, String, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db import Base
@@ -16,6 +16,7 @@ task_tags = Table(
     Base.metadata,
     Column("task_id", ForeignKey("spisok_del.id", ondelete="CASCADE"), primary_key=True),
     Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+    Index("ix_task_tags_tag_id", "tag_id"),
 )
 
 
@@ -34,11 +35,14 @@ class TagModel(TenantMixin, Base):
     name: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
     color: Mapped[str] = mapped_column(String(7), nullable=False, default="#6b7280", server_default="#6b7280")
 
+    # Не selectin: жадная загрузка тянула каскадом все задачи проектов при каждой загрузке пользователя/проекта/тега
+    # (на 60 000 задач в проектах обычный запрос занимал секунды). Нужное грузится запросами:
+    # ProjectRepository.task_counts, recent_tasks, has_task_assigned.
     tasks: Mapped[list["SpisokModel"]] = relationship(
         "SpisokModel",
         secondary=task_tags,
         back_populates="tags",
-        lazy="selectin",
+        lazy="select",
     )
 
     def __str__(self) -> str:

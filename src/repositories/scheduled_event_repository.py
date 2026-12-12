@@ -10,6 +10,13 @@ from src.models.scheduled_event import EventStatus, ScheduledEventModel
 from src.models.user import UserModel
 
 
+def _client_is_alive():
+    """Событие удалённого клиента не показываем и не меняем: клиент и его контакты, взаимодействия и сделки при
+    удалении уходят в корзину (ClientRepository.soft_delete), а событие раньше оставалось в календаре; напоминания
+    о нём уже не приходят (см. get_due_for_reminder)."""
+    return ScheduledEventModel.client_id.in_(select(ClientModel.id).where(ClientModel.not_deleted_filter()))
+
+
 class ScheduledEventRepository:
     """Репозиторий запланированных событий. Изоляция по компании — слушатель tenant_scope; здесь — мягкое удаление."""
 
@@ -22,7 +29,9 @@ class ScheduledEventRepository:
     async def get(self, event_id: int) -> ScheduledEventModel | None:
         result = await self.session.execute(
             select(ScheduledEventModel).where(
-                ScheduledEventModel.id == event_id, ScheduledEventModel.not_deleted_filter()
+                ScheduledEventModel.id == event_id,
+                ScheduledEventModel.not_deleted_filter(),
+                _client_is_alive(),
             )
         )
         return result.scalar_one_or_none()
@@ -38,7 +47,7 @@ class ScheduledEventRepository:
         status: EventStatus | None = None,
     ) -> tuple[list[ScheduledEventModel], int]:
         """Без явного status отменённые не возвращаются."""
-        query = select(ScheduledEventModel).where(ScheduledEventModel.not_deleted_filter())
+        query = select(ScheduledEventModel).where(ScheduledEventModel.not_deleted_filter(), _client_is_alive())
         if status is None:
             query = query.where(ScheduledEventModel.status != EventStatus.cancelled.value)
         else:

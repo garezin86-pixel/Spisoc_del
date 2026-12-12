@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db import Base
@@ -26,6 +26,8 @@ class TaskDependencyModel(TenantMixin, Base):
     __table_args__ = (
         UniqueConstraint("blocker_task_id", "blocked_task_id", name="uq_task_dependency_pair"),
         CheckConstraint("blocker_task_id != blocked_task_id", name="ck_task_dependency_not_self"),
+        Index("ix_task_dependencies_blocker", "blocker_task_id"),
+        Index("ix_task_dependencies_blocked", "blocked_task_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

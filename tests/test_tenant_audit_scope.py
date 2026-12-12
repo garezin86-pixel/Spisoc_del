@@ -89,10 +89,11 @@ async def test_activity_feed_of_foreign_user_is_empty(client, two_companies):
     assert own.json()["total"] >= 1
 
 
-async def test_task_audit_history_of_foreign_task_is_empty(client, two_companies):
+async def test_task_audit_history_of_foreign_task_is_not_found(client, two_companies):
+    """Задача другой компании неотличима от несуществующей: 404 (раньше приходил 200 с пустым списком)."""
     c = two_companies
     foreign = await client.get(f"/tasks/{c['task_b']}/audit", headers=c["ha"])
-    assert foreign.status_code == 200 and foreign.json() == []
+    assert foreign.status_code == 404
     own = await client.get(f"/tasks/{c['task_b']}/audit", headers=c["hb"])
     assert own.status_code == 200 and len(own.json()) >= 1  # владелец историю видит
 

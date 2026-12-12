@@ -81,17 +81,18 @@ async def get_user_stats(
     session: SessionDep,
     current_user: UserModel = Depends(get_current_user),
 ):
-    # Видимость статистики — как у задач и ленты активности в этом
-    # приложении: общая для всей команды, без скоупинга по владельцу
-    # (см. страницу профиля пользователя). Авторизация всё равно нужна —
-    # просто не ограничиваем конкретно "только своё".
+    # Счётчики общие для всей команды (страница профиля пользователя), а вот названия последних задач
+    # показываются только те, которые сам смотрящий вправе открыть. Пользователь другой компании неотличим
+    # от несуществующего: 404 (раньше приходил 200 с пустой статистикой).
+    if await UserRepository(session).get_by_id(user_id) is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
     return await TaskService(
         task_repo=TaskRepository(session),
         user_repo=UserRepository(session),
         group_repo=GroupRepository(session),
         tag_repo=TagRepository(session),
         session=session,
-    ).get_user_stats(user_id)
+    ).get_user_stats(user_id, viewer=current_user)
 
 
 @router.post(

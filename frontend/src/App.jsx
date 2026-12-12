@@ -3,6 +3,9 @@ import { ADMIN_URL, API_BASE, apiRequest, clearTokens, getRefreshToken, saveToke
 import { AIPanel } from "./components/AIPanel";
 import { ChatBubble } from "./components/ChatBubble";
 import { ClientPicker } from "./components/ClientPicker";
+import { LazyBoundary } from "./components/LazyBoundary";
+import { CalendarTab, ClientsTab, DashboardTab, DeadlineCalendarTab, DealsBoard, ForceChangePasswordScreen, GroupsTab, InvitesPanel, KanbanTab, ProjectsTab, RegisterScreen, TablesTab, TeamTab, TemplatesTab, TimelineTab, TokensTab, TwoFactorTab, UserProfilePage, WebhooksTab } from "./lazyViews";
+import { isSessionError, loadErrorMessage } from "./utils/loadErrors";
 import { PushNotificationsCard } from "./features/PushNotificationsCard";
 import { Sidebar } from "./components/layout/Sidebar";
 import { TaskRow } from "./components/TaskRow";
@@ -18,28 +21,9 @@ import { TrashCard } from "./components/TrashCard";
 import { initialForm } from "./constants/forms";
 import { ICONS } from "./constants/icons";
 import { STATUS_LIST, taskStats } from "./constants/status";
-import { CalendarTab } from "./features/CalendarTab";
 import { ChangePasswordCard } from "./features/ChangePasswordCard";
-import { ClientsTab } from "./features/ClientsTab";
-import { DashboardTab } from "./features/DashboardTab";
 import { HomeTab } from "./features/HomeTab";
-import { DeadlineCalendarTab } from "./features/DeadlineCalendarTab";
-import { DealsBoard } from "./features/DealsBoard";
-import { TablesTab } from "./features/tables/TablesTab";
 import { createEventBus } from "./features/tables/liveSync";
-import { ForceChangePasswordScreen } from "./features/ForceChangePasswordScreen";
-import { GroupsTab } from "./features/GroupsTab";
-import { InvitesPanel } from "./features/InvitesPanel";
-import { KanbanTab } from "./features/KanbanTab";
-import { ProjectsTab } from "./features/ProjectsTab";
-import { RegisterScreen } from "./features/RegisterScreen";
-import { TeamTab } from "./features/TeamTab";
-import { TemplatesTab } from "./features/TemplatesTab";
-import { TimelineTab } from "./features/TimelineTab";
-import { TokensTab } from "./features/TokensTab";
-import { TwoFactorTab } from "./features/TwoFactorTab";
-import { UserProfilePage } from "./features/UserProfilePage";
-import { WebhooksTab } from "./features/WebhooksTab";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { loginError } from "./utils/authErrors";
 import { extractItems } from "./utils/extractItems";
@@ -298,7 +282,7 @@ function App() {
         try {
             const data = await apiRequest({ path: "/projects?page=1&size=100", token });
             setAppProjects(extractItems(data));
-        } catch { setAppProjects([]); }
+        } catch (err) { reportLoadError("проекты", err); }
     }, [token]);
 
     // Загружаем проекты при входе
@@ -361,7 +345,7 @@ function App() {
             setTasksTotal(data?.total ?? 0);
             setTasksPage(page);
         } catch (err) {
-            if (!controller.signal.aborted) handleAuthError(err);
+            if (!controller.signal.aborted) reportLoadError("задачи", err);
         }
         finally {
             if (!controller.signal.aborted) setLoading(false);
@@ -446,7 +430,7 @@ function App() {
             setTrashTotal(data?.total ?? 0);
             setTrashPage(page);
         } catch (err) {
-            if (!controller.signal.aborted) handleAuthError(err);
+            if (!controller.signal.aborted) reportLoadError("корзину", err);
         }
         finally {
             if (!controller.signal.aborted) setLoading(false);
@@ -458,7 +442,7 @@ function App() {
         try {
             const data = await apiRequest({ path: "/groups?page=1&size=100", token: tokenRef.current });
             setGroups(extractItems(data));
-        } catch { setGroups([]); }
+        } catch (err) { reportLoadError("группы", err); }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -472,7 +456,7 @@ function App() {
                 apiRequest({ path: `/users/${currentUserId}/stats`, token: tokenRef.current }),
             ]);
             setDashStats({ ...statsData, username: meData?.username });
-        } catch { setDashStats(null); }
+        } catch (err) { reportLoadError("статистику", err); }
         finally { setDashLoading(false); }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentUserId]);
@@ -481,7 +465,7 @@ function App() {
         try {
             const data = await apiRequest({ path: "/users?page=1&size=100", token: tokenRef.current });
             setUsers(extractItems(data));
-        } catch { setUsers([]); }
+        } catch (err) { reportLoadError("пользователей", err); }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -490,7 +474,7 @@ function App() {
             const data = await apiRequest({ path: "/tags", token: tokenRef.current });
             // /tags отдаёт плоский массив (не пагинированный список), extractItems тут не нужен
             setAllTags(Array.isArray(data) ? data : []);
-        } catch { setAllTags([]); }
+        } catch (err) { reportLoadError("теги", err); }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -549,8 +533,15 @@ function App() {
 
     // ── auth ─────────────────────────────────────────────
     function handleAuthError(err) {
-        if (["401", "403", "invalid"].some(s => err.message?.includes(s))) logout();
+        if (isSessionError(err)) logout();
         else setError(err.message);
+    }
+
+    // Ошибка ЗАГРУЗКИ данных: конец сессии — выход, остальное — понятное сообщение. Уже загруженные данные не
+    // стираем: раньше любой сбой (403, 500, обрыв сети) подменял список пустым, и экран выглядел «пустым».
+    function reportLoadError(what, err) {
+        if (isSessionError(err)) logout();
+        else setError(loadErrorMessage(what, err));
     }
 
     async function logout() {
@@ -826,18 +817,20 @@ function App() {
     // ── Login screen ─────────────────────────────────────
     if (!token && authScreen === "register") {
         return (
-            <RegisterScreen
-                initialInvite={inviteFromUrl}
-                onBackToLogin={() => { setAuthScreen("login"); setError(null); }}
-                onRegistered={(resp) => {
-                    saveTokens(resp.access_token, resp.refresh_token);
-                    // Код приглашения одноразово «сжигать» не нужно, но и оставлять в адресной строке незачем.
-                    window.history.replaceState({}, "", window.location.pathname);
-                    setAuthScreen("login");
-                    setToken(resp.access_token);
-                    setMustChangePassword(false);
-                }}
-            />
+            <LazyBoundary resetKey="register">
+                <RegisterScreen
+                    initialInvite={inviteFromUrl}
+                    onBackToLogin={() => { setAuthScreen("login"); setError(null); }}
+                    onRegistered={(resp) => {
+                        saveTokens(resp.access_token, resp.refresh_token);
+                        // Код приглашения одноразово «сжигать» не нужно, но и оставлять в адресной строке незачем.
+                        window.history.replaceState({}, "", window.location.pathname);
+                        setAuthScreen("login");
+                        setToken(resp.access_token);
+                        setMustChangePassword(false);
+                    }}
+                />
+            </LazyBoundary>
         );
     }
 
@@ -900,7 +893,11 @@ function App() {
     }
 
     if (mustChangePassword) {
-        return <ForceChangePasswordScreen token={token} onDone={() => setMustChangePassword(false)} onLogout={() => { clearTokens(); setToken(null); }} />;
+        return (
+            <LazyBoundary resetKey="force-password">
+                <ForceChangePasswordScreen token={token} onDone={() => setMustChangePassword(false)} onLogout={() => { clearTokens(); setToken(null); }} />
+            </LazyBoundary>
+        );
     }
 
     // ── Main screen ──────────────────────────────────────
@@ -1091,7 +1088,9 @@ function App() {
                     )}
 
                     {taskView === "board" ? (
-                        <KanbanTab token={token} embedded refreshKey={boardKey} />
+                        <LazyBoundary resetKey="board">
+                            <KanbanTab token={token} embedded refreshKey={boardKey} />
+                        </LazyBoundary>
                     ) : (
                     <div className="tk-layout">
                         <div className="tk-main">
@@ -1350,6 +1349,7 @@ function App() {
                     )}
                 </div>
             )}
+            <LazyBoundary resetKey={`${profileUserId ?? ""}:${tab}`}>
             {profileUserId != null ? (
                 <UserProfilePage
                     userId={profileUserId}
@@ -1513,6 +1513,7 @@ function App() {
                     )}
                 </>
             )}
+            </LazyBoundary>
         </div>
             </div>
             {navOpen && (

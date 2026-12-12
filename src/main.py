@@ -9,7 +9,6 @@ from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi_cache import FastAPICache
 from fastapi_cache.backends.redis import RedisBackend
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -361,6 +360,7 @@ setup_admin(app, get_engine())
 # Прямой mount через StaticFiles позволял скачать любой файл без авторизации
 # по угадываемому пути /attachments-storage/<task_id>/<uuid>-<filename>.
 from src.core.config import ATTACHMENTS_STORAGE_PATH  # noqa: E402
+from src.core.frontend_files import mount_frontend  # noqa: E402
 
 ATTACHMENTS_DIR = Path(ATTACHMENTS_STORAGE_PATH).resolve()
 ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -369,4 +369,4 @@ ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
 # ── Статика фронтенда (только на проде) ──────────────────────────────────────
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="static")
+    mount_frontend(app, FRONTEND_DIST)

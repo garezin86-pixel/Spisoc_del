@@ -70,8 +70,15 @@ class ProjectSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     @classmethod
-    def from_model(cls, project, client_names: dict[int, str] | None = None) -> "ProjectSchema":
-        tasks = project.tasks or []
+    def from_model(
+        cls,
+        project,
+        client_names: dict[int, str] | None = None,
+        task_counts: dict[int, tuple[int, int]] | None = None,
+    ) -> "ProjectSchema":
+        # task_counts — {project_id: (всего, выполнено)} из ProjectRepository.task_counts (без удалённых задач).
+        # Раньше считали по project.tasks, и для этого с каждым проектом грузились все его задачи.
+        total, done = (task_counts or {}).get(project.id, (0, 0))
         return cls(
             id=project.id,
             name=project.name,
@@ -82,8 +89,8 @@ class ProjectSchema(BaseModel):
             group_id=project.group_id,
             client_id=project.client_id,
             client_name=(client_names or {}).get(project.client_id) if project.client_id else None,
-            task_count=len(tasks),
-            done_count=sum(1 for t in tasks if t.status and t.status.value == "done"),
+            task_count=total,
+            done_count=done,
             created_at=_fmt_dt(project.created_at),
             updated_at=_fmt_dt(project.updated_at),
         )

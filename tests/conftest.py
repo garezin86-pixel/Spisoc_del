@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.utils.cache_manager import cache_manager
@@ -43,7 +44,19 @@ warnings.filterwarnings(
     category=RuntimeWarning,
 )
 
-TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
+# По умолчанию тесты идут на SQLite in-memory. Чтобы прогнать их на PostgreSQL (агрегации, FOR UPDATE, JSONB, частичные
+# индексы, deferred_commit — всё, чего в SQLite нет), задайте TEST_DATABASE_URL=postgresql+asyncpg://user@host:port/db.
+# Под pytest-xdist каждый воркер использует свою базу «<db>_<gw0|gw1|…>» (создайте их заранее: createdb db_gw0 …).
+# Таблицы создаются и удаляются на каждый тест, поэтому указывайте ТОЛЬКО отдельную тестовую базу, не рабочую.
+_pg_url = os.environ.get("TEST_DATABASE_URL")
+_worker = os.environ.get("PYTEST_XDIST_WORKER")
+if _pg_url and "test" not in (make_url(_pg_url).database or "").lower():
+    # Защита от самой опасной ошибки: фикстура engine на каждом тесте делает drop_all — рабочую базу так можно стереть.
+    raise RuntimeError(
+        "TEST_DATABASE_URL должен указывать на отдельную тестовую базу (в имени базы должно быть «test»): "
+        "тесты создают и удаляют все таблицы."
+    )
+TEST_DB_URL = f"{_pg_url}_{_worker}" if _pg_url and _worker else (_pg_url or "sqlite+aiosqlite:///:memory:")
 
 # if sys.platform == "win32":
 #     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

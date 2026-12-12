@@ -94,8 +94,9 @@ class ProjectService:
             return project
         # Проверяем что пользователь owner, member или executor
         is_visible = await self.project_repo.is_member_or_owner(project_id, current_user.id)
-        executor_ids = {t.user_id for t in project.tasks if t.user_id}
-        if not is_visible and current_user.id not in executor_ids:
+        # Исполнитель только удалённой (soft-deleted) задачи доступа не имеет; проверяем запросом, а не загрузкой
+        # всех задач проекта.
+        if not is_visible and not await self.project_repo.has_task_assigned(project_id, current_user.id):
             raise HTTPException(403, "Нет доступа к проекту")
         return project
 

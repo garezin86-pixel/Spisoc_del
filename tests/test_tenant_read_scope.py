@@ -10,6 +10,8 @@ from src.core.security import hash_password
 from src.db.tenant_scope import (
     SKIP_WORKSPACE_SCOPE,
     WorkspaceScopeError,
+    _frames,
+    _site_from,
     mark_session_platform,
     platform_context,
     set_session_workspace,
@@ -210,3 +212,28 @@ async def test_unknown_mode_falls_back_to_log(two_workspaces, monkeypatch):
     maker, _ = two_workspaces
     async with maker() as s:
         await s.execute(select(UserModel))  # не падает
+
+
+# --- место вызова в логе -------------------------------------------------------------------
+
+
+def test_site_from_picks_first_application_frame():
+    frames = [
+        ("/app/src/db/tenant_scope.py", 10, "_call_site"),
+        ("/venv/lib/sqlalchemy/orm/session.py", 1, "execute"),
+        ("/app/src/repositories/task_repository.py", 42, "get_all"),
+        ("/app/src/routers/tasks_router.py", 7, "list_tasks"),
+    ]
+    assert _site_from(frames) == "repositories/task_repository.py:42 in get_all"
+
+
+def test_site_from_without_application_frames_is_unknown():
+    assert _site_from([("/venv/lib/x.py", 1, "f"), ("C:\\py\\tests\\t.py", 2, "g")]) == "unknown"
+
+
+async def test_frames_include_parent_greenlet_stack():
+    """В async-коде SQLAlchemy слушатель работает в дочернем greenlet: стек приложения лежит в родителе."""
+    from sqlalchemy.util import greenlet_spawn
+
+    names = await greenlet_spawn(lambda: [name for _, _, name in _frames()])
+    assert "test_frames_include_parent_greenlet_stack" in names

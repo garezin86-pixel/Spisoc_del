@@ -260,7 +260,7 @@ async def test_deleted_and_renamed_targets(client, world):
 async def test_update_and_clear_link(client, world):
     maker, ids, logins = world
     h = await _headers(client, logins, "owner")
-    other_h = await _headers(client, logins, "other")  # в общей таблице связи правит любой
+    other_h = await _headers(client, logins, "a_manager")  # в общей таблице связи правят владелец, admin и manager
     table = await _calls_table(client, h)
     k = table["k"]
     async with maker() as s:

@@ -121,14 +121,19 @@ class CommentService:
         предотвращает загрузку сотен записей за один запрос.
 
         Комментарии сортируются по убыванию даты (новые — первые).
-        Права доступа к задаче проверяются перед выдачей комментариев.
+        Права доступа к задаче проверяются перед выдачей комментариев (те же, что при чтении самой задачи:
+        автор, исполнитель, участник группы, admin и manager).
 
         Raises:
             HTTPException 404: задача не найдена.
+            HTTPException 403: нет доступа к задаче.
         """
         task = await self.task_repo.get_by_id(task_id)
         if not task:
             task_not_found()
+
+        if not await can_edit_task(task, user, self.group_repo):
+            no_access()
 
         query = await self.comment_repo.select_query(task_id)
         total = await self.comment_repo.get_total_tasks(query)

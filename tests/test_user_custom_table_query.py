@@ -289,7 +289,7 @@ async def test_isolation_of_values_between_companies(client, world):
 async def test_version_from_table_query_works_as_edit_token(client, world):
     _, _, logins = world
     h = await _headers(client, logins, "owner")
-    other_h = await _headers(client, logins, "other")
+    other_h = await _headers(client, logins, "a_manager")  # второй редактор общей таблицы
     table = await _stock(client, h)
     k = table["k"]
     items = (await _rows(client, h, table, columns=f"id,{k['Количество']}"))["items"]

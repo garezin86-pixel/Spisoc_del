@@ -49,8 +49,8 @@ ORM-запросу автоматически добавляется `workspace_
 
 import logging
 import os
+import sys
 import threading
-import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -161,13 +161,43 @@ def scope_mode() -> str:
     return mode if mode in _MODES else _DEFAULT_MODE
 
 
-def _call_site() -> str:
-    """Первый кадр стека из src/, не относящийся к этому модулю (для логов)."""
-    for frame in reversed(traceback.extract_stack()):
-        name = frame.filename.replace("\\", "/")
-        if "/src/" in name and not name.endswith("/db/tenant_scope.py"):
-            return f"{name.rsplit('/src/', 1)[-1]}:{frame.lineno} in {frame.name}"
+def _frames() -> list[tuple[str, int, str]]:
+    """Кадры стека (файл, строка, функция), включая родительские greenlet-ы.
+
+    SQLAlchemy asyncio выполняет синхронный код (в том числе слушатели событий) в дочернем greenlet, и обычный стек
+    в нём не содержит ни одного кадра приложения: все они — в родительском greenlet, где ждёт await. Поэтому без
+    обхода родителей место вызова всегда оказывалось «unknown»."""
+    result: list[tuple[str, int, str]] = []
+
+    def walk(frame) -> None:
+        while frame is not None:
+            result.append((frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name))
+            frame = frame.f_back
+
+    walk(sys._getframe(1))
+    try:
+        import greenlet
+
+        parent = greenlet.getcurrent().parent
+        while parent is not None:
+            walk(parent.gr_frame)
+            parent = parent.parent
+    except Exception:  # greenlet недоступен или кадр уже не читается — логу хватит и неполного стека
+        pass
+    return result
+
+
+def _site_from(frames: list[tuple[str, int, str]]) -> str:
+    """Первый кадр приложения (каталог src/), не относящийся к этому модулю: именно он и есть «место вызова»."""
+    for filename, lineno, name in frames:
+        path = filename.replace("\\", "/")
+        if "/src/" in path and not path.endswith("/db/tenant_scope.py"):
+            return f"{path.rsplit('/src/', 1)[-1]}:{lineno} in {name}"
     return "unknown"
+
+
+def _call_site() -> str:
+    return _site_from(_frames())
 
 
 def _report_unscoped(state: ORMExecuteState) -> None:

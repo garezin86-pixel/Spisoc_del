@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db import Base
@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 class CommentModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base):
     __tablename__ = "comments"
+
+    __table_args__ = (Index("ix_comments_not_deleted", "task_id", postgresql_where=text("deleted_at IS NULL")),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     content: Mapped[str] = mapped_column(Text)

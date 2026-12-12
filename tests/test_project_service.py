@@ -8,6 +8,7 @@ member/executor). Ошибка здесь означает либо утечку
 """
 
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -117,6 +118,107 @@ class TestGetProjects:
 
         assert total >= 3
         assert len(projects) == 2
+
+
+async def add_task(session, project, author, executor, *, deleted=False, **kwargs):
+    task = SpisokModel(
+        title="Задача проекта",
+        author_id=author.id,
+        user_id=executor.id,
+        project_id=project.id,
+        deleted_at=datetime.now(timezone.utc) if deleted else None,
+        **kwargs,
+    )
+    session.add(task)
+    await session.commit()
+    # tasks — selectin-коллекция: без expire в одной тестовой сессии останется закэшированной.
+    session.expire(project, ["tasks"])
+    return task
+
+
+class TestExecutorVisibilityWithDeletedTasks:
+    """Удалённая (soft-deleted) задача не даёт исполнителю права видеть проект."""
+
+    @pytest.mark.asyncio
+    async def test_executor_of_only_deleted_task_does_not_see_project_in_list(self, session):
+        manager = await make_manager(session)
+        executor = await make_plain_user(session)
+        service = build_service(session)
+        created = await service.create_project(ProjectCreate(name="Только удалённая"), manager)
+        await add_task(session, created, manager, executor, deleted=True)
+
+        projects, total = await service.get_projects(executor, offset=0, limit=50)
+
+        assert total == 0
+        assert projects == []
+
+    @pytest.mark.asyncio
+    async def test_executor_of_live_task_still_sees_project_in_list(self, session):
+        manager = await make_manager(session)
+        executor = await make_plain_user(session)
+        service = build_service(session)
+        created = await service.create_project(ProjectCreate(name="Есть живая"), manager)
+        await add_task(session, created, manager, executor, deleted=True)
+        await add_task(session, created, manager, executor, deleted=False)
+
+        projects, total = await service.get_projects(executor, offset=0, limit=50)
+
+        assert total == 1
+        assert projects[0].id == created.id
+
+    @pytest.mark.asyncio
+    async def test_executor_of_only_deleted_task_forbidden_on_card(self, session):
+        manager = await make_manager(session)
+        executor = await make_plain_user(session)
+        service = build_service(session)
+        created = await service.create_project(ProjectCreate(name="Карточка"), manager)
+        await add_task(session, created, manager, executor, deleted=True)
+
+        with pytest.raises(HTTPException) as exc:
+            await service.get_project(created.id, executor)
+
+        assert exc.value.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_executor_of_live_task_can_open_card(self, session):
+        manager = await make_manager(session)
+        executor = await make_plain_user(session)
+        service = build_service(session)
+        created = await service.create_project(ProjectCreate(name="Карточка 2"), manager)
+        await add_task(session, created, manager, executor, deleted=False)
+
+        result = await service.get_project(created.id, executor)
+
+        assert result.id == created.id
+
+    @pytest.mark.asyncio
+    async def test_admin_and_manager_still_see_project_regardless_of_tasks(self, session):
+        manager = await make_manager(session)
+        admin = await make_admin(session)
+        executor = await make_plain_user(session)
+        service = build_service(session)
+        created = await service.create_project(ProjectCreate(name="Для админа"), manager)
+        await add_task(session, created, manager, executor, deleted=True)
+
+        assert (await service.get_project(created.id, admin)).id == created.id
+        assert (await service.get_project(created.id, manager)).id == created.id
+
+    @pytest.mark.asyncio
+    async def test_task_counts_ignore_deleted_tasks(self, session):
+        from src.schemas.schemas_project import ProjectSchema
+
+        manager = await make_manager(session)
+        executor = await make_plain_user(session)
+        service = build_service(session)
+        created = await service.create_project(ProjectCreate(name="Счётчики"), manager)
+        await add_task(session, created, manager, executor, deleted=False)
+        await add_task(session, created, manager, executor, deleted=True)
+        await add_task(session, created, manager, executor, deleted=True)
+
+        project = await service.get_project(created.id, manager)
+
+        counts = await ProjectRepository(session).task_counts([project.id])
+        assert ProjectSchema.from_model(project, task_counts=counts).task_count == 1
 
 
 class TestGetProject:

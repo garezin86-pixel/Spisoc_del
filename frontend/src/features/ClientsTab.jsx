@@ -13,7 +13,8 @@ import { ClientImportModal } from "../components/ClientImportModal";
 
 const EMPTY_FORM = { name: "", client_type: "company", birth_date: "", gender: "", phone: "", email: "", address: "", notes: "", owner_id: "" };
 
-// Клиенты: список с поиском и пагинацией + карточка клиента. Создавать клиентов могут admin и manager.
+// Клиенты: список с поиском и пагинацией + карточка клиента. Создавать клиентов может любой пользователь; импорт,
+// экспорт и назначение другого ответственного — admin и manager.
 export function ClientsTab({ token, canManage, currentUserId, initialClientId = null, onSelectedChange, refreshSignal = 0 }) {
     const { users, usersById } = useUsersMap(token);
     const isAdmin = users.find(u => u.id === currentUserId)?.role === "admin"; // демо-данные загружает и удаляет только admin
@@ -173,17 +174,19 @@ export function ClientsTab({ token, canManage, currentUserId, initialClientId = 
                     <h1 className="cl-title">Клиенты</h1>
                     <div className="cl-sub">{data.total > 0 ? `${data.total} ${plural(data.total, "клиент", "клиента", "клиентов")} · ` : ""}Управляйте клиентами, их контактами и связями с задачами.</div>
                 </div>
-                {canManage && (
-                    <div className="cl-actions">
-                        <button className="btn btn-ghost" onClick={() => setShowImport(true)}>Импорт</button>
-                        <button className="btn btn-ghost" onClick={exportCsv} disabled={exporting} title="Выгрузить клиентов с текущими фильтрами в CSV">
-                            {exporting ? "Экспорт…" : "Экспорт"}
-                        </button>
-                        <button className="btn btn-primary" onClick={() => { setShowCreate(v => !v); setFormError(null); }}>
-                            <Icon d={ICONS.plus} /> Добавить клиента
-                        </button>
-                    </div>
-                )}
+                <div className="cl-actions">
+                    {canManage && (
+                        <>
+                            <button className="btn btn-ghost" onClick={() => setShowImport(true)}>Импорт</button>
+                            <button className="btn btn-ghost" onClick={exportCsv} disabled={exporting} title="Выгрузить клиентов с текущими фильтрами в CSV">
+                                {exporting ? "Экспорт…" : "Экспорт"}
+                            </button>
+                        </>
+                    )}
+                    <button className="btn btn-primary" onClick={() => { setShowCreate(v => !v); setFormError(null); }}>
+                        <Icon d={ICONS.plus} /> Добавить клиента
+                    </button>
+                </div>
             </div>
 
             {showImport && (
@@ -226,13 +229,15 @@ export function ClientsTab({ token, canManage, currentUserId, initialClientId = 
                         <label className="form-label">Адрес</label>
                         <input className="form-input" value={form.address} onChange={set("address")} maxLength={500} />
                     </div>
-                    <div className="form-group">
-                        <label className="form-label">Ответственный (пусто — я)</label>
-                        <select className="form-input" value={form.owner_id} onChange={set("owner_id")}>
-                            <option value="">Я</option>
-                            {users.filter(u => u.id !== currentUserId).map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
-                        </select>
-                    </div>
+                    {canManage && (
+                        <div className="form-group">
+                            <label className="form-label">Ответственный (пусто — я)</label>
+                            <select className="form-input" value={form.owner_id} onChange={set("owner_id")}>
+                                <option value="">Я</option>
+                                {users.filter(u => u.id !== currentUserId).map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
+                            </select>
+                        </div>
+                    )}
                     <div className="form-group">
                         <label className="form-label">Заметки</label>
                         <textarea className="form-input" rows={2} value={form.notes} onChange={set("notes")} maxLength={5000} />

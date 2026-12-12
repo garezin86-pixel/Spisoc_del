@@ -128,6 +128,13 @@ class SpisokModel(AuditMixin, SoftDeleteMixin, TimestampMixin, TenantMixin, Base
     )
 
     @property
+    def visible_client_id(self) -> int | None:
+        """client_id для ответов API: ссылку на удалённого (мягко) клиента не отдаём — карточка уже недоступна (404).
+        В базе связь остаётся."""
+        client = self.client
+        return self.client_id if client is not None and client.deleted_at is None else None
+
+    @property
     def client_name(self) -> str | None:
         """Название клиента для ответов API. Удалённого (мягко) клиента не показываем."""
         client = self.client
@@ -154,6 +161,20 @@ class SpisokModel(AuditMixin, SoftDeleteMixin, TimestampMixin, TenantMixin, Base
             "deadline",
             postgresql_where=sa.text("reminder_sent = false AND status != 'done' AND user_id IS NOT NULL"),
         ),
+        # Счётчики и права на проект ищут задачи по project_id; PostgreSQL сам индекс на внешний ключ не создаёт.
+        Index("ix_spisok_del_project_id", "project_id", postgresql_where=sa.text("project_id IS NOT NULL")),
+        Index(
+            "ix_spisok_del_recurrence_active",
+            "recurrence_rule",
+            postgresql_where=sa.text("recurrence_rule != 'none'"),
+        ),
+        # Полнотекстовый поиск по названию и описанию (миграция f2a3b4c5d6e7). Только PostgreSQL:
+        # to_tsvector в SQLite нет, поэтому индекс создаётся лишь на этом диалекте.
+        Index(
+            "ix_spisok_del_title_description_gin",
+            sa.text("to_tsvector('russian', coalesce(title, '') || ' ' || coalesce(description, ''))"),
+            postgresql_using="gin",
+        ).ddl_if(dialect="postgresql"),
         Index(
             "ix_spisok_del_not_deleted",
             "id",

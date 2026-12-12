@@ -358,7 +358,7 @@ async def _user_table(client, h, **extra) -> dict:
 async def test_user_table_cells(client, world):
     _, ids, logins = world
     owner_h = await _headers(client, logins, "owner")
-    other_h = await _headers(client, logins, "other")
+    other_h = await _headers(client, logins, "a_manager")  # в общей таблице правят владелец, admin и manager
     table = await _user_table(client, owner_h)
     k, source = table["k"], f"uct_{table['id']}"
     created = await client.post(
@@ -366,7 +366,7 @@ async def test_user_table_cells(client, world):
     )
     rid = created.json()["id"]
 
-    name = await _patch(client, other_h, source, rid, k["Название"], "  ONU  ")  # в общей таблице правит любой
+    name = await _patch(client, other_h, source, rid, k["Название"], "  ONU  ")  # manager правит общую таблицу
     assert name.status_code == 200 and name.json()["row"][k["Название"]] == "ONU"
     qty = await _patch(client, other_h, source, rid, k["Количество"], "15")
     assert qty.json()["row"][k["Количество"]] == 15.0
@@ -443,3 +443,19 @@ async def test_cells_isolation_and_auth(client, world):
     assert (
         await client.patch(f"{TABLES}/clients/{ids['ca']}/cells", json={"field": "name", "value": "X"})
     ).status_code in (401, 403)
+
+
+async def test_shared_user_table_cells_are_read_only_for_plain_users(client, world):
+    _, _, logins = world
+    owner_h = await _headers(client, logins, "owner")
+    other_h = await _headers(client, logins, "other")
+    table = await _user_table(client, owner_h)
+    k, source = table["k"], f"uct_{table['id']}"
+    rid = (
+        await client.post(f"{URL}/{table['id']}/rows", json={"values": {k["Название"]: "Роутер"}}, headers=owner_h)
+    ).json()["id"]
+
+    resp = await _patch(client, other_h, source, rid, k["Название"], "ONU")
+
+    assert resp.status_code == 403
+    assert (await _row(client, owner_h, source, rid, k["Название"]))[k["Название"]] == "Роутер"  # не изменилось

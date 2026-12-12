@@ -48,11 +48,41 @@ def _rows(table_id: int) -> str:
 
 
 # ── добавление, чтение, правка, удаление ─────────────────────────────────────
-async def test_row_lifecycle_by_plain_user_in_shared_table(client, world):
-    _, ids, logins = world
+async def _grant_edit(client, owner_h, table, user_id):
+    """Совместная правка теперь устроена так: таблица с ограниченным доступом и участник с правом правки."""
+    resp = await client.patch(f"{URL}/{table['id']}", json={"visibility": "restricted"}, headers=owner_h)
+    assert resp.status_code == 200, resp.text
+    resp = await client.put(
+        f"{URL}/{table['id']}/members", json={"members": [{"user_id": user_id, "can_edit": True}]}, headers=owner_h
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_shared_table_is_read_only_for_plain_users(client, world):
+    """Общая таблица: читает вся компания, а строки правят владелец, admin и manager."""
+    _, _, logins = world
     owner_h = await _headers(client, logins, "owner")
     other_h = await _headers(client, logins, "other")  # не владелец, не manager
+    manager_h = await _headers(client, logins, "a_manager")
     table = await _warehouse(client, owner_h)
+    k, tid = table["k"], table["id"]
+    row = (await client.post(_rows(tid), json={"values": {k["Название"]: "Роутер"}}, headers=owner_h)).json()
+
+    assert (await client.get(_rows(tid), headers=other_h)).json()["total"] == 1
+    assert (await client.post(_rows(tid), json={}, headers=other_h)).status_code == 403
+    assert (await client.patch(f"{_rows(tid)}/{row['id']}", json={"values": {}}, headers=other_h)).status_code == 403
+    assert (await client.delete(f"{_rows(tid)}/{row['id']}", headers=other_h)).status_code == 403
+
+    assert (await client.post(_rows(tid), json={}, headers=manager_h)).status_code == 201
+    assert (await client.patch(f"{_rows(tid)}/{row['id']}", json={"values": {}}, headers=owner_h)).status_code == 200
+
+
+async def test_row_lifecycle_by_member_with_edit_rights(client, world):
+    _, ids, logins = world
+    owner_h = await _headers(client, logins, "owner")
+    other_h = await _headers(client, logins, "other")  # не владелец, не manager, но участник с правом правки
+    table = await _warehouse(client, owner_h)
+    await _grant_edit(client, owner_h, table, ids["other"])
     k = table["k"]
 
     created = await client.post(
@@ -66,7 +96,7 @@ async def test_row_lifecycle_by_plain_user_in_shared_table(client, world):
                 k["Состояние"]: "Новый",
             }
         },
-        headers=other_h,  # в общей таблице строки добавляет любой
+        headers=other_h,  # участник с правом правки
     )
     assert created.status_code == 201, created.text
     row = created.json()
@@ -186,10 +216,10 @@ async def test_private_table_rows_only_for_owner_and_managers(client, world):
     assert (await client.post(_rows(tid), json={}, headers=manager_h)).status_code == 201
     assert (await client.get(_rows(tid), headers=manager_h)).json()["total"] == 2
 
-    # стала общей — строки доступны всем
+    # стала общей — строки видят все, но правят по-прежнему только владелец и менеджеры
     await client.patch(f"{URL}/{tid}", json={"visibility": "shared"}, headers=owner_h)
     assert (await client.get(_rows(tid), headers=other_h)).json()["total"] == 2
-    assert (await client.post(_rows(tid), json={}, headers=other_h)).status_code == 201
+    assert (await client.post(_rows(tid), json={}, headers=other_h)).status_code == 403
     assert (await client.get(_rows(tid))).status_code in (401, 403)
 
 
@@ -215,10 +245,11 @@ async def test_isolation_between_companies_and_tables(client, world):
 
 # ── совместная работа ────────────────────────────────────────────────────────
 async def test_optimistic_lock_between_two_users(client, world):
-    _, _, logins = world
+    _, ids, logins = world
     owner_h = await _headers(client, logins, "owner")
     other_h = await _headers(client, logins, "other")
     table = await _warehouse(client, owner_h)
+    await _grant_edit(client, owner_h, table, ids["other"])
     k, tid = table["k"], table["id"]
     row = (
         await client.post(_rows(tid), json={"values": {k["Название"]: "Роутер", k["Количество"]: 5}}, headers=owner_h)

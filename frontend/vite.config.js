@@ -10,6 +10,21 @@ const API_PROXY_TARGET = process.env.VITE_API_PROXY_TARGET || "http://localhost:
 
 export default defineConfig({
     plugins: [react()],
+    build: {
+        rollupOptions: {
+            output: {
+                // Крупные библиотеки — отдельными именованными чанками. Они меняются редко, поэтому браузер держит их
+                // в кэше между обновлениями приложения; а «charts» (recharts и его зависимости) к тому же грузится
+                // только при открытии панели статистики или профиля, а не при входе.
+                manualChunks(id) {
+                    if (!id.includes("node_modules")) return undefined;
+                    if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "react";
+                    if (/node_modules\/(recharts|d3-[^/]+|victory-vendor|es-toolkit|decimal\.js-light|@reduxjs|redux|react-redux|reselect|immer|internmap|use-sync-external-store|clsx|tiny-invariant|eventemitter3)\//.test(id)) return "charts";
+                    return undefined;
+                },
+            },
+        },
+    },
     // Тесты чистой логики (npm test): без браузера, поэтому окружение node
     test: {
         environment: "node",

@@ -20,7 +20,8 @@ class ClientService:
 
     Правила доступа:
     - Читать клиентов и контакты могут все пользователи компании.
-    - Создавать клиента: admin и manager.
+    - Создавать клиента: любой пользователь компании (ответственным становится он сам; назначить другого
+      ответственного при создании — только admin и manager).
     - Править клиента и вести его контакты: admin, manager и ответственный за клиента.
     - Менять ответственного (owner_id): только admin и manager.
     - Удалять клиента: admin и manager (мягко, вместе с контактами).
@@ -63,7 +64,8 @@ class ClientService:
 
     # ── клиенты ──────────────────────────────────────────────────────────────
     async def create_client(self, data: ClientCreate, current_user: UserModel) -> ClientModel:
-        self._require_manager(current_user, "Создавать клиентов могут admin и manager")
+        if data.owner_id not in (None, current_user.id) and not _is_manager(current_user):
+            raise HTTPException(403, "Назначить другого ответственного могут admin и manager")
         self.client_repo.set_audit_user(current_user.id)
 
         self._check_person_fields(data.client_type, data.birth_date, data.gender)

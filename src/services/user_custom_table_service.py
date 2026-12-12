@@ -5,8 +5,9 @@
   * создать таблицу может любой пользователь компании (владелец — создатель); лимит таблиц на компанию;
   * видимость: private — владелец, admin, manager; shared — вся компания; restricted — они же плюс участники
     (выбранные пользователи). Недоступную таблицу не видно совсем (404);
-  * строки: в shared правит любой, кто видит; в restricted — участник с can_edit (остальные участники только читают;
-    без права на правку — 403); в private — владелец, admin, manager;
+  * строки: в shared читает вся компания, а правят владелец, admin и manager (остальным 403); в restricted — они же
+    и участник с can_edit (остальные участники только читают, без права на правку — 403); в private — владелец,
+    admin, manager. Чтобы дать правку конкретным людям, таблицу делают restricted и добавляют их участниками;
   * менять настройки, структуру (колонки), участников и удалять таблицу — владелец, admin, manager (не делегируется);
   * сменить владельца — только admin и manager (новый владелец должен быть пользователем этой компании).
 Таблица принадлежит компании, а не человеку: при удалении владельца `owner_id` обнуляется, данные остаются.
@@ -62,12 +63,13 @@ def can_view_table(table: UserCustomTableModel, user: UserModel, member_can_edit
 
 
 def can_edit_table_rows(table: UserCustomTableModel, user: UserModel, member_can_edit: bool | None = None) -> bool:
-    """Строки правит тот, кто видит таблицу, кроме участников только для чтения (restricted, can_edit=false)."""
+    """Строки правят владелец, admin и manager; в таблице с ограниченным доступом — ещё участники с can_edit.
+    В общей таблице (shared) остальные только читают."""
     if not can_view_table(table, user, member_can_edit):
         return False
-    if can_manage_table(table, user) or table.visibility != UserTableVisibility.restricted.value:
+    if can_manage_table(table, user):
         return True
-    return bool(member_can_edit)
+    return table.visibility == UserTableVisibility.restricted.value and bool(member_can_edit)
 
 
 class UserCustomTableService:

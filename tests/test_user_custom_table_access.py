@@ -100,7 +100,7 @@ async def test_access_flags_in_list_and_card(client, people):
     by_name = {t["name"]: t for t in (await client.get(URL, headers=other_h)).json()}
     assert (by_name["Только чтение"]["can_edit_rows"], by_name["Только чтение"]["can_manage"]) == (False, False)
     assert (by_name["С правкой"]["can_edit_rows"], by_name["С правкой"]["can_manage"]) == (True, False)
-    assert (by_name["Общая"]["can_edit_rows"], by_name["Общая"]["can_manage"]) == (True, False)
+    assert (by_name["Общая"]["can_edit_rows"], by_name["Общая"]["can_manage"]) == (False, False)  # общая: читают все
     card = (await client.get(f"{URL}/{readonly['id']}", headers=other_h)).json()
     assert (card["can_edit_rows"], card["can_manage"]) == (False, False)
     own = {t["name"]: t for t in (await client.get(URL, headers=owner_h)).json()}

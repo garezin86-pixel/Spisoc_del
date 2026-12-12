@@ -65,6 +65,11 @@ jobs:
       - name: Run migrations
         run: alembic upgrade head
 
+      # Модели и миграции не должны расходиться (недостающие индексы, nullable, unique): иначе автогенерация
+      # предложит удалить нужные индексы, а свежая база получит схему, отличную от рабочей.
+      - name: Alembic check (models match migrations)
+        run: alembic check
+
       - name: Ruff check
         run: ruff check .
 
@@ -73,6 +78,25 @@ jobs:
 
       - name: Run tests
         run: pytest tests/ -v --tb=short --cov=src --cov-report=term-missing --cov-fail-under=50
+
+      # Основной прогон идёт на SQLite. Здесь — то, что на SQLite не проверить: Smart Tables (агрегации, экспорт,
+      # вставка, FOR UPDATE), изоляция компаний, CRM-экспорт на PostgreSQL. Тесты удаляют таблицы — база отдельная.
+      - name: Create PostgreSQL test database
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE DATABASE spisok_test_pg"
+
+      - name: Run PostgreSQL tests (Smart Tables, tenants, CRM)
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/spisok_test_pg
+        run: >-
+          pytest tests/test_tables_query.py tests/test_table_cells.py tests/test_table_paste.py
+          tests/test_table_reports.py tests/test_table_views.py tests/test_rows_changed.py
+          tests/test_user_custom_tables.py tests/test_user_custom_table_access.py
+          tests/test_user_custom_table_links.py tests/test_user_custom_table_query.py
+          tests/test_user_custom_table_rows.py tests/test_user_table_import.py tests/test_csv_safe_cell.py
+          tests/test_crm_export.py tests/test_task_export.py tests/test_deal_items.py
+          tests/test_tenant_read_scope.py tests/test_tenant_audit_scope.py tests/test_tenant_remaining_scope.py
+          tests/test_project_service.py
+          -v --tb=short --no-cov
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4

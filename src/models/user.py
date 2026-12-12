@@ -62,7 +62,7 @@ class UserModel(TenantMixin, Base):
     # Поэтому у него узкое назначение (только чтение .ics, ничего больше) и
     # свой независимый жизненный цикл — скомпрометированный/утёкший токен
     # достаточно перевыпустить, не трогая PAT/пароль.
-    calendar_feed_token: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    calendar_feed_token: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
     # TOTP для двухфакторной аутентификации при веб-входе (см.
     # src/services/two_factor_service.py). totp_secret хранится в открытом
     # виде (не хэш!) — сервер должен уметь СЧИТАТЬ текущий код сам, чтобы
@@ -81,7 +81,7 @@ class UserModel(TenantMixin, Base):
     # специально для входа и @упоминаний в комментариях. Nullable — у
     # пользователей, созданных до этой фичи, login не проставлен, и вход у
     # них по-прежнему идёт по username (см. AuthService.login).
-    login: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    login: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     # Пароль сгенерирован автоматически и прислан текстом в Telegram —
     # просим сменить при первом же веб-входе, чтобы не полагаться на то,
     # что чат с ботом защищён так же, как обычный пароль, придуманный самим
@@ -150,17 +150,20 @@ class UserModel(TenantMixin, Base):
         UniqueConstraint("workspace_id", "username", name="uq_users_workspace_username"),
     )
 
+    # Не selectin: жадная загрузка тянула каскадом все задачи проектов при каждой загрузке пользователя/проекта/тега
+    # (на 60 000 задач в проектах обычный запрос занимал секунды). Нужное грузится запросами:
+    # ProjectRepository.task_counts, recent_tasks, has_task_assigned.
     owned_projects: Mapped[list["ProjectModel"]] = relationship(
         "ProjectModel",
         foreign_keys="[ProjectModel.owner_id]",
         back_populates="owner",
-        lazy="selectin",
+        lazy="select",
     )
     projects: Mapped[list["ProjectModel"]] = relationship(
         "ProjectModel",
         secondary="project_member",
         back_populates="members",
-        lazy="selectin",
+        lazy="select",
     )
 
     # Компания пользователя. Грузится тем же запросом, что и сам пользователь

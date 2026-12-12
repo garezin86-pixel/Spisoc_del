@@ -14,9 +14,10 @@ from src.services.project_service import ProjectService
 
 
 async def _schemas(session, projects) -> list[ProjectSchema]:
-    """Схемы проектов с названием клиента (названия всех клиентов страницы — одним запросом)."""
+    """Схемы проектов с названием клиента и счётчиками задач (каждое — одним запросом на всю страницу)."""
     names = await ClientRepository(session).get_names({p.client_id for p in projects if p.client_id})
-    return [ProjectSchema.from_model(p, names) for p in projects]
+    counts = await ProjectRepository(session).task_counts([p.id for p in projects])
+    return [ProjectSchema.from_model(p, names, counts) for p in projects]
 
 
 router = APIRouter(prefix="/projects", tags=["Projects"])

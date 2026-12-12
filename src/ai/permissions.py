@@ -17,7 +17,8 @@ def is_manager(user: Any) -> bool:
 
 
 def can_create_clients(user: Any) -> bool:
-    return is_manager(user)
+    """Клиента создаёт любой пользователь компании (как в API: ответственным становится он сам)."""
+    return True
 
 
 def can_edit_client(client: Any, user: Any) -> bool:

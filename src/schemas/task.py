@@ -3,6 +3,7 @@ from enum import Enum
 from typing import Optional
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -68,7 +69,8 @@ class SpisokSchema(BaseModel):
     user: UserSchemaForTask | None
     group: GroupSchema | None
     project_id: Optional[int] = None
-    client_id: Optional[int] = None
+    # Из модели берём visible_client_id: у удалённого клиента ссылку не показываем (как и название).
+    client_id: Optional[int] = Field(default=None, validation_alias=AliasChoices("visible_client_id", "client_id"))
     client_name: Optional[str] = None  # название клиента (None — не привязана или клиент удалён)
     priority: TaskPriority = TaskPriority.medium
     status: TaskStatus = TaskStatus.todo
@@ -129,7 +131,7 @@ class TaskResponse(BaseModel):
     user: UserSchemaForTask | None
     group: GroupSchema | None
     project_id: Optional[int] = None
-    client_id: Optional[int] = None
+    client_id: Optional[int] = Field(default=None, validation_alias=AliasChoices("visible_client_id", "client_id"))
     client_name: Optional[str] = None
     priority: TaskPriority = TaskPriority.medium
     status: TaskStatus = TaskStatus.todo

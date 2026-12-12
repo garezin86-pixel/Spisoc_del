@@ -50,6 +50,8 @@ MAX_SORTS = 3
 MAX_IN_VALUES = 100
 MAX_TEXT_VALUE = 200
 MAX_REPORT_GROUPS = 200  # групп в ответе сводки; итог считается по всем
+# С какого смещения (строк пропустить) страница читается в два шага: сначала id, потом значения (см. _page).
+DEEP_PAGE_OFFSET = 100
 
 
 def _like_pattern(text: str) -> str:
@@ -308,16 +310,40 @@ class TableQueryService:
         count_stmt: Select = source.joins(select(func.count())).where(*conditions)
         total = await self.repo.count(count_stmt)
 
-        stmt: Select = source.joins(
-            select(
-                model.id.label("_id"),
-                model.updated_at.label("_version"),
-                *[c.expr.label(c.key) for c in selected],
-            )
-        ).where(*conditions)
-        stmt = stmt.order_by(*self._order(source, available, sorts)).offset((page - 1) * size).limit(size)
+        ordering = self._order(source, available, sorts)
+        offset = (page - 1) * size
 
-        rows = await self.repo.rows(stmt)
+        def values_stmt() -> Select:
+            return source.joins(
+                select(
+                    model.id.label("_id"),
+                    model.updated_at.label("_version"),
+                    *[c.expr.label(c.key) for c in selected],
+                )
+            )
+
+        # Подзапросы значений в списке SELECT PostgreSQL считает и для строк, которые пропускает OFFSET: на странице
+        # 1500 из 50 строк это 75 000 строк × число колонок. Поэтому на глубоких страницах сначала берём только id
+        # страницы, а значения читаем уже для этих строк. Порядок задан полностью (в конце id), поэтому страница та же.
+        page_ids: list[int] | None = None
+        if offset >= DEEP_PAGE_OFFSET:
+            id_rows = await self.repo.rows(
+                source.joins(select(model.id.label("_id")))
+                .where(*conditions)
+                .order_by(*ordering)
+                .offset(offset)
+                .limit(size)
+            )
+            ids = [row["_id"] for row in id_rows]
+            if len(set(ids)) == len(ids):  # дубли id бывают при соединении «один ко многим»: тогда читаем как раньше
+                page_ids = ids
+
+        if page_ids is None:
+            rows = await self.repo.rows(values_stmt().where(*conditions).order_by(*ordering).offset(offset).limit(size))
+        elif not page_ids:
+            rows = []
+        else:
+            rows = await self.repo.rows(values_stmt().where(model.id.in_(page_ids)).order_by(*ordering))
         items = [
             {
                 "_id": row["_id"],
@@ -392,20 +418,21 @@ class TableQueryService:
             group_columns.append(inner.c._currency)
         rows = await self.repo.rows(select(*outer_columns).group_by(*group_columns))
 
-        groups: dict[Any, ReportGroup] = {}
-        total = ReportGroup(key=None, label="Итого", count=0)
+        # Накопители — простые структуры, а не pydantic-модели: групп может быть сотни тысяч (сводка по клиентам или
+        # по названию сделки), а наружу уходит не больше MAX_REPORT_GROUPS. Раньше модель строилась для каждой группы,
+        # и сводка по имени клиента на 100 000 клиентов занимала около 4 секунд (почти всё — создание объектов).
+        groups: dict[Any, _GroupAcc] = {}
+        total = _GroupAcc(key=None, label="Итого")
         for row in rows:
             key = _json_value(row["_gid"])
             group = groups.get(key)
             if group is None:
-                group = groups[key] = ReportGroup(key=key, label=_group_label(row["_glabel"]), count=0)
+                group = groups[key] = _GroupAcc(key=key, label=_group_label(row["_glabel"]))
             group.count += int(row["n"])
             total.count += int(row["n"])
             if measure is not None and row["_currency"] is not None and row["n_amount"]:
-                _add_total(group, row["_currency"], row["sum_amount"], int(row["n_amount"]))
-                _add_total(total, row["_currency"], row["sum_amount"], int(row["n_amount"]))
-        for group in (*groups.values(), total):
-            group.totals.sort(key=lambda t: t.currency)
+                group.add(row["_currency"], row["sum_amount"], int(row["n_amount"]))
+                total.add(row["_currency"], row["sum_amount"], int(row["n_amount"]))
 
         ordered = sorted(groups.values(), key=lambda g: (g.label is None, (g.label or "").casefold()))
         return TableReportSchema(
@@ -413,8 +440,8 @@ class TableQueryService:
             group_by=column.key,
             group_label=column.label,
             measure=self._measure_schema(source, available),
-            groups=ordered[:MAX_REPORT_GROUPS],
-            total=total,
+            groups=[g.to_schema() for g in ordered[:MAX_REPORT_GROUPS]],
+            total=total.to_schema(),
             total_groups=len(ordered),
             truncated=len(ordered) > MAX_REPORT_GROUPS,
         )
@@ -455,12 +482,34 @@ def _group_label(value: Any) -> str | None:
     return str(value)
 
 
-def _add_total(group: ReportGroup, currency: str, amount: Any, count: int) -> None:
-    """Прибавляет сумму в валюте к группе (деньги считаем Decimal, наружу — числом с двумя знаками, как Money в API)."""
-    value = Decimal(str(amount or 0))
-    for item in group.totals:
-        if item.currency == currency:
-            item.sum = float((Decimal(str(item.sum)) + value).quantize(Decimal("0.01")))
-            item.count += count
-            return
-    group.totals.append(ReportTotal(currency=currency, sum=float(value.quantize(Decimal("0.01"))), count=count))
+_CENT = Decimal("0.01")
+
+
+class _GroupAcc:
+    """Накопитель одной группы сводки: количество и суммы по валютам. Деньги считаем Decimal, наружу — числом с
+    двумя знаками, как Money в API; округление до копеек после каждого прибавления (как и раньше)."""
+
+    __slots__ = ("key", "label", "count", "totals")
+
+    def __init__(self, key: Any, label: str | None) -> None:
+        self.key = key
+        self.label = label
+        self.count = 0
+        self.totals: dict[str, list[Any]] = {}  # валюта -> [сумма Decimal, строк с суммой]
+
+    def add(self, currency: str, amount: Any, count: int) -> None:
+        value = Decimal(str(amount or 0))
+        entry = self.totals.get(currency)
+        if entry is None:
+            self.totals[currency] = [value.quantize(_CENT), count]
+        else:
+            entry[0] = (entry[0] + value).quantize(_CENT)
+            entry[1] += count
+
+    def to_schema(self) -> ReportGroup:
+        return ReportGroup(
+            key=self.key,
+            label=self.label,
+            count=self.count,
+            totals=[ReportTotal(currency=c, sum=float(s), count=n) for c, (s, n) in sorted(self.totals.items())],
+        )

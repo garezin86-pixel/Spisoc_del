@@ -94,6 +94,15 @@ async def test_deleted_client_is_not_shown_on_the_task(client, world):
     assert (await client.delete(f"/api/clients/{ids['ca']}", headers=h)).status_code in (200, 204)
     task = (await client.get(f"/api/tasks/{task_id}", headers=h)).json()
     assert task["client_name"] is None  # название удалённого клиента не светим
+    assert task["client_id"] is None  # и ссылку на него тоже: карточка клиента уже недоступна (404)
+
+
+async def test_link_to_live_client_is_still_returned(client, world):
+    _, ids, logins = world
+    h = await _headers(client, logins, "a_manager")
+    task_id = (await _create(client, h, client_id=ids["ca"])).json()["id"]
+    task = (await client.get(f"/api/tasks/{task_id}", headers=h)).json()
+    assert task["client_id"] == ids["ca"] and task["client_name"] == "Ромашка"
 
 
 async def test_recurring_task_keeps_its_client(client, world):

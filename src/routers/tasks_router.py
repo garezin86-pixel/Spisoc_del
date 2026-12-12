@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi_cache.decorator import cache
 from sqlalchemy.exc import IntegrityError
@@ -481,6 +481,10 @@ async def get_task_audit(
     session: SessionDep,
     current_user: UserModel = Depends(get_current_user),
 ):
+    # История открыта всем пользователям компании. Задача другой компании неотличима от несуществующей: 404
+    # (раньше приходил 200 с пустым списком). Удалённая задача — не 404: её история нужна для корзины.
+    if await TaskRepository(session).get_by_id_include_deleted(task_id) is None:
+        raise HTTPException(status_code=404, detail="Задача не найдена")
     entries = await AuditRepository(session).get_task_audit_entries(task_id)
     names = await resolve_entity_names(session, entries)
     return [AuditLogSchema.from_model(e, names) for e in entries]

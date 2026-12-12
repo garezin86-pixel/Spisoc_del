@@ -1,7 +1,7 @@
 # src/models/checklist.py
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db import Base
@@ -21,6 +21,8 @@ class TaskChecklistItemModel(TenantMixin, Base):
     """
 
     __tablename__ = "task_checklist_items"
+
+    __table_args__ = (Index("ix_task_checklist_items_task_id", "task_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey("spisok_del.id", ondelete="CASCADE"), nullable=False)

@@ -77,6 +77,13 @@ class AuditLog(Base):
 
     __tablename__ = "audit_log"
 
+    __table_args__ = (
+        sa.Index("ix_audit_log_entity", "entity_type", "entity_id", "changed_at"),
+        sa.Index("ix_audit_log_user_id", "user_id", "changed_at"),
+        sa.Index("ix_audit_log_action", "action", "changed_at"),
+        sa.Index("ix_audit_log_changed_at", "changed_at"),
+    )
+
     id: Mapped[int] = mapped_column(
         BigInteger().with_variant(Integer(), "sqlite"),
         primary_key=True,

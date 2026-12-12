@@ -230,6 +230,72 @@ class TestClosingBlockedTask:
         assert result.status == TaskStatus.in_progress
 
 
+class TestSoftDeletedTasksInDependencies:
+    """Задача из корзины не блокирует закрытие зависимой и не показывается в списках блокеров."""
+
+    async def test_deleted_blocker_does_not_block_closing(self, session):
+        author = await make_user(session)
+        service = build_service(session)
+        blocked = await _task(session, author=author, title="Заблокированная")
+        blocker = await _task(session, author=author, title="Блокер")
+        await service.add_dependency(blocked.id, blocker.id, author)
+        blocker.soft_delete(session)
+        await session.commit()
+
+        result = await service.update_task_status(blocked.id, TaskStatus.done, author)
+
+        assert result.status == TaskStatus.done
+
+    async def test_deleted_tasks_are_not_listed_in_dependencies(self, session):
+        author = await make_user(session)
+        service = build_service(session)
+        middle = await _task(session, author=author, title="Средняя")
+        deleted_blocker = await _task(session, author=author, title="Удалённый блокер")
+        deleted_blocked = await _task(session, author=author, title="Удалённая зависимая")
+        await service.add_dependency(middle.id, deleted_blocker.id, author)
+        await service.add_dependency(deleted_blocked.id, middle.id, author)
+        deleted_blocker.soft_delete(session)
+        deleted_blocked.soft_delete(session)
+        await session.commit()
+
+        deps = await service.get_dependencies(middle.id, author)
+
+        assert deps.blockers == []
+        assert deps.blocked == []
+
+    async def test_live_neighbours_are_still_listed(self, session):
+        author = await make_user(session)
+        service = build_service(session)
+        middle = await _task(session, author=author, title="Средняя")
+        live_blocker = await _task(session, author=author, title="Живой блокер")
+        deleted_blocker = await _task(session, author=author, title="Удалённый блокер")
+        await service.add_dependency(middle.id, live_blocker.id, author)
+        await service.add_dependency(middle.id, deleted_blocker.id, author)
+        deleted_blocker.soft_delete(session)
+        await session.commit()
+
+        deps = await service.get_dependencies(middle.id, author)
+
+        assert [b.id for b in deps.blockers] == [live_blocker.id]
+
+    async def test_restored_blocker_blocks_again(self, session):
+        author = await make_user(session)
+        service = build_service(session)
+        blocked = await _task(session, author=author, title="Заблокированная")
+        blocker = await _task(session, author=author, title="Блокер")
+        await service.add_dependency(blocked.id, blocker.id, author)
+        blocker.soft_delete(session)
+        await session.commit()
+        blocker.restore(session)
+        await session.commit()
+
+        deps = await service.get_dependencies(blocked.id, author)
+        assert [b.id for b in deps.blockers] == [blocker.id]
+        with pytest.raises(Exception) as exc_info:
+            await service.update_task_status(blocked.id, TaskStatus.done, author)
+        assert getattr(exc_info.value, "status_code", None) == 409
+
+
 class TestTaskDependencyRepositoryCycles:
     async def test_would_create_cycle_false_for_empty_graph(self, session):
         repo = TaskDependencyRepository(session)

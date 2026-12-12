@@ -60,9 +60,24 @@ function extractErrorMessage(data, status) {
 
 async function parseResponse(response) {
     const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
+    let data = null;
+    let notJson = false;
+    if (text) {
+        try {
+            data = JSON.parse(text);
+        } catch {
+            // Прокси/шлюз (502, 504) отвечает HTML-страницей, а не JSON: раньше здесь вылетал SyntaxError без статуса,
+            // и вызывающий код не мог отличить недоступный сервер от ошибки программы.
+            notJson = true;
+        }
+    }
     if (!response.ok) {
         const error = new Error(extractErrorMessage(data, response.status));
+        error.status = response.status;
+        throw error;
+    }
+    if (notJson) {
+        const error = new Error("Сервер вернул некорректный ответ");
         error.status = response.status;
         throw error;
     }
@@ -130,6 +145,18 @@ export class AuthExpiredError extends Error {
     }
 }
 
+// Обновляет токен; если не удалось — сессия закончилась: очищаем токены, перезагружаем страницу (App.jsx покажет вход)
+// и бросаем AuthExpiredError. Общий путь для apiRequest и downloadFile.
+async function refreshOrExpire() {
+    try {
+        return await tryRefreshToken();
+    } catch {
+        clearTokens();
+        window.location.reload();
+        throw new AuthExpiredError();
+    }
+}
+
 // ─── Основной метод запросов ──────────────────────────────────────────────────
 export async function apiRequest({
     path,
@@ -160,17 +187,10 @@ export async function apiRequest({
 
     // ── Автообновление токена при 401 ────────────────────────────────────────
     if (response.status === 401 && token && !_retry) {
-        try {
-            const newAccessToken = await tryRefreshToken();
-            // Повторяем исходный запрос с новым токеном
-            return apiRequest({ path, method, token: newAccessToken, body, _retry: true });
-        } catch {
-            // Refresh не прошёл — очищаем токены и перезагружаем страницу
-            // App.jsx поймёт что token=null и покажет экран логина
-            clearTokens();
-            window.location.reload();
-            throw new AuthExpiredError();
-        }
+        // Refresh не прошёл — refreshOrExpire очистит токены, перезагрузит страницу и бросит AuthExpiredError
+        const newAccessToken = await refreshOrExpire();
+        // Повторяем исходный запрос с новым токеном
+        return apiRequest({ path, method, token: newAccessToken, body, _retry: true });
     }
 
     return parseResponse(response);
@@ -178,17 +198,24 @@ export async function apiRequest({
 
 // ─── Скачивание файла (CSV и т.п.) ────────────────────────────────────────────
 // apiRequest ждёт JSON, поэтому файл забираем отдельным fetch и отдаём браузеру через временную ссылку.
-export async function downloadFile({ path, token, fallbackName = "export.csv" }) {
+// При 401 токен обновляется так же, как в apiRequest (раньше экспорт с протухшим токеном просто падал).
+export async function downloadFile({ path, token, fallbackName = "export.csv", _retry = false }) {
+    const accessToken = token || getAccessToken();
     const response = await fetch(`${API_BASE}${path}`, {
-        headers: { Authorization: `Bearer ${token || getAccessToken()}` },
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
     });
+    if (response.status === 401 && accessToken && !_retry) {
+        const newAccessToken = await refreshOrExpire();
+        return downloadFile({ path, token: newAccessToken, fallbackName, _retry: true });
+    }
     if (!response.ok) {
-        let message = `Ошибка ${response.status}`;
+        let data = null;
         try {
-            const data = await response.json();
-            if (typeof data?.detail === "string") message = data.detail;
-        } catch { /* тело не JSON — оставляем код ошибки */ }
-        throw new Error(message);
+            data = await response.json();
+        } catch { /* тело не JSON (например, страница шлюза) — остаётся код ошибки */ }
+        const error = new Error(extractErrorMessage(data, response.status));
+        error.status = response.status;
+        throw error;
     }
     const blob = await response.blob();
     const match = (response.headers.get("Content-Disposition") || "").match(/filename="?([^";]+)"?/);

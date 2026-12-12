@@ -58,3 +58,9 @@ load-tests
 load-tests/spisoc-del.js
 
 *.dump
+
+
+scripts/rbac/ids.json
+scripts/rbac/results.json
+scripts/rbac/results.json.*
+scripts/rbac/ACCESS_MATRIX.md

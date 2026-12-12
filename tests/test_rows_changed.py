@@ -305,8 +305,8 @@ async def test_shared_table_events_go_to_company(client, world, ws):
     assert event["ids"] == [row.json()["id"]] and event["meta"] is False and event["to"] == "all"
 
     await _quiet(ws)
-    other_h = await _headers(client, logins, "other")
-    cell = await _patch(client, other_h, f"uct_{table['id']}", row.json()["id"], table["col"], "ONU")
+    manager_h = await _headers(client, logins, "a_manager")  # в общей таблице правят владелец, admin и manager
+    cell = await _patch(client, manager_h, f"uct_{table['id']}", row.json()["id"], table["col"], "ONU")
     assert cell.status_code == 200
     await _settle()
     assert _by_source(ws)[f"uct_{table['id']}"]["ids"] == [row.json()["id"]]  # правка ячейки — тот же путь
