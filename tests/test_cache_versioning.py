@@ -54,6 +54,12 @@ class _BrokenRedis:
     async def get(self, *a, **kw):
         raise ConnectionError("down")
 
+    async def mget(self, *a, **kw):
+        raise ConnectionError("down")
+
+    async def set(self, *a, **kw):
+        raise ConnectionError("down")
+
     async def incr(self, *a, **kw):
         raise ConnectionError("down")
 
@@ -202,3 +208,62 @@ class TestRaceThroughRealDecorator:
 
         app_state["block"] = False
         assert (await client.get("/tasks/filter")).json() == {"value": "new"}
+
+
+class TestSharedBypassBetweenWorkers:
+    """Сбой INCR в одном воркере не должен оставлять устаревший кэш в другом (замечание разбора инцидента)."""
+
+    async def test_failed_invalidation_in_worker_a_bypasses_cache_in_worker_b(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(cache_manager_module, "INCR_RETRY_DELAY", 0)
+        worker_a = CacheManager(fake_redis)
+        worker_a.testing = False
+        worker_b = CacheManager(fake_redis)
+        worker_b.testing = False
+
+        async def failing_incr(*_a, **_kw):
+            raise ConnectionError("INCR не прошёл")
+
+        monkeypatch.setattr(fake_redis, "incr", failing_incr)
+        assert await worker_a.invalidate_namespace("tasks") is False
+
+        # SET прошёл, поэтому второй воркер видит пометку, хотя его собственный обход не включали
+        assert worker_b.is_bypassed("tasks") is False
+        assert await worker_b.get_version("tasks") is None
+        # другие namespace не затронуты
+        assert await worker_b.get_version("users") == "0"
+
+    async def test_bypass_marker_expires_in_redis(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(cache_manager_module, "INCR_RETRY_DELAY", 0)
+        worker = CacheManager(fake_redis)
+        worker.testing = False
+
+        async def failing_incr(*_a, **_kw):
+            raise ConnectionError("down")
+
+        monkeypatch.setattr(fake_redis, "incr", failing_incr)
+        await worker.invalidate_namespace("tasks")
+
+        ttl = await fake_redis.ttl("cache-bypass:tasks")
+        assert 0 < ttl <= int(cache_manager_module.BYPASS_SECONDS)
+
+    async def test_successful_invalidation_sets_no_marker(self, fake_redis):
+        await cache_manager.invalidate_tasks()
+        assert await fake_redis.get("cache-bypass:tasks") is None
+        assert await cache_manager.get_version("tasks") == "1"
+
+    async def test_old_response_through_worker_b_is_not_served_after_failed_incr(self, fake_redis, monkeypatch):
+        """Сценарий из разбора: после неудачного INCR у A воркер B не должен вернуть из кэша старый ответ."""
+        monkeypatch.setattr(cache_manager_module, "INCR_RETRY_DELAY", 0)
+        worker_b = CacheManager(fake_redis)
+        worker_b.testing = False
+        before = await build_key(1)  # ключ, под которым воркер B мог бы читать старый ответ
+
+        async def failing_incr(*_a, **_kw):
+            raise ConnectionError("down")
+
+        monkeypatch.setattr(fake_redis, "incr", failing_incr)
+        await cache_manager.invalidate_tasks()  # воркер A: сброс не удался
+
+        monkeypatch.setattr(cache_manager_module, "cache_manager", cache_manager, raising=False)
+        after = await build_key(1)
+        assert after != before and ":bypass:" in after

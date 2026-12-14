@@ -212,11 +212,10 @@ async def test_works_without_redis_using_process_memory(client, ai):
 
 
 # ── права, лимит, сбои ───────────────────────────────────────────────────────
-async def test_roles_are_enforced_like_in_the_bot(client, ai):
+async def test_create_client_is_open_to_everyone_and_asks_confirmation(client, ai):
     ai.use_llm([call("create_client", name="Подделка")], [call("create_client", name="Легально")])
-    denied = await say(client, ai, "owner", "создай клиента Подделка")
-    assert "нет прав" in denied.json()["messages"][0] and denied.json()["pending"] is None
-    assert "create_client" not in ai.llm.seen[0]["tools"]
+    plain = await say(client, ai, "owner", "создай клиента Подделка")
+    assert plain.json()["pending"]["kind"] == "confirm" and "create_client" in ai.llm.seen[0]["tools"]
     allowed = await say(client, ai, "a_manager", "создай клиента Легально")
     assert allowed.json()["pending"]["kind"] == "confirm" and "create_client" in ai.llm.seen[1]["tools"]
     async with ai.maker() as s:

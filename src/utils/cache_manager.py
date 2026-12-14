@@ -8,7 +8,8 @@
 Теперь ключ кэша содержит номер версии namespace (`fastapi-cache:tasks:v<N>:<digest>`), а инвалидация — один
 атомарный INCR счётчика `cache-version:<namespace>`. Запрос, начатый до изменения, запишет ответ под старой
 версией, и никто его не прочитает. Старые ключи сами истекают по TTL. Если INCR не удался даже после повтора,
-этот процесс на время максимального TTL перестаёт использовать кэш namespace (см. is_bypassed).
+в Redis ставится общая пометка `cache-bypass:<namespace>` (на время максимального TTL), и ВСЕ процессы перестают
+использовать кэш этого namespace (см. get_version); локально то же делает is_bypassed.
 """
 
 import asyncio
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 event_logger = structlog.get_logger()
 
 VERSION_KEY_PREFIX = "cache-version"
+BYPASS_KEY_PREFIX = "cache-bypass"  # общая для всех процессов пометка «сброс не удался, кэшу не верить»
 REDIS_OP_TIMEOUT = 1.0
 # Не меньше максимального TTL среди кэшируемых эндпоинтов (tasks — 120 с, users/groups — 300 с):
 # за это время все записи, оставшиеся от непрошедшей инвалидации, истекут.
@@ -63,10 +65,16 @@ class CacheManager:
         if not self.active:
             return "0"
         try:
-            raw = await asyncio.wait_for(self.redis.get(f"{VERSION_KEY_PREFIX}:{namespace}"), REDIS_OP_TIMEOUT)
+            # Версия и пометка обхода — одним запросом: лишнего обращения к Redis на каждый запрос не прибавляется.
+            raw, bypass = await asyncio.wait_for(
+                self.redis.mget(f"{VERSION_KEY_PREFIX}:{namespace}", f"{BYPASS_KEY_PREFIX}:{namespace}"),
+                REDIS_OP_TIMEOUT,
+            )
         except Exception as e:
             await event_logger.aerror("cache_error", error="version_read_failed", namespace=namespace, detail=str(e))
             return None
+        if bypass is not None:
+            return None  # другой процесс не смог сбросить кэш: до конца TTL ответам этого namespace верить нельзя
         if raw is None:
             return "0"
         return raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)
@@ -87,6 +95,15 @@ class CacheManager:
                 if attempt + 1 < INCR_ATTEMPTS:
                     await asyncio.sleep(INCR_RETRY_DELAY)
         self._bypass_until[namespace] = time.monotonic() + BYPASS_SECONDS
+        # Пометка в Redis, чтобы обход включился во ВСЕХ процессах, а не только в этом: иначе другой воркер продолжил бы
+        # читать записи под прежней версией. Если не получится и она (Redis недоступен целиком) — чтение у остальных
+        # воркеров тоже не работает, и они сами обходят кэш (get_version вернёт None).
+        try:
+            await asyncio.wait_for(
+                self.redis.set(f"{BYPASS_KEY_PREFIX}:{namespace}", "1", ex=int(BYPASS_SECONDS)), REDIS_OP_TIMEOUT
+            )
+        except Exception:
+            pass
         await event_logger.aerror(
             "cache_error",
             error="invalidation_failed_cache_bypassed",

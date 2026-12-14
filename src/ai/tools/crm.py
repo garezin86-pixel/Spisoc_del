@@ -8,7 +8,12 @@ from typing import Any
 from sqlalchemy import func, select
 
 from src.ai.context import AIContext
-from src.ai.permissions import can_create_clients, can_edit_client, can_manage_deal, is_manager
+from src.ai.permissions import (
+    can_create_clients,
+    can_edit_client,
+    can_manage_deal,
+    is_manager,
+)
 from src.ai.registry import Tool, ToolRegistry
 from src.ai.resolve import find_clients, name_score, norm, options_of
 from src.ai.tools.common import (
@@ -82,7 +87,8 @@ async def _open_client(ctx: AIContext, args: dict[str, Any]):
     )
     last_contact = await ctx.session.scalar(
         select(func.max(InteractionModel.occurred_at)).where(
-            InteractionModel.client_id == client.id, InteractionModel.deleted_at.is_(None)
+            InteractionModel.client_id == client.id,
+            InteractionModel.deleted_at.is_(None),
         )
     )
     owner = f"@{owners[client.owner_id]}" if client.owner_id in owners else "не назначен"
@@ -188,7 +194,11 @@ async def _create_client_run(ctx: AIContext, args: dict[str, Any]):
     kind = "частное лицо" if data.client_type == "person" else "компания"
     extra = ", ".join(x for x in (data.phone, data.email) if x)
     text = f"Создать клиента «{data.name}» ({kind}{', ' + extra if extra else ''})?{warning}"
-    return Confirm(text=text, tool="create_client", args=data.model_dump(mode="json", exclude_none=True))
+    return Confirm(
+        text=text,
+        tool="create_client",
+        args=data.model_dump(mode="json", exclude_none=True),
+    )
 
 
 async def _create_client_commit(ctx: AIContext, args: dict[str, Any]) -> str:
@@ -249,7 +259,11 @@ async def _create_deal_commit(ctx: AIContext, args: dict[str, Any]) -> str:
 
 # ── list_deals ───────────────────────────────────────────────────────────────
 async def _resolve_stage(
-    ctx: AIContext, tool: str, args: dict[str, Any], stages: list[StageModel], query: str
+    ctx: AIContext,
+    tool: str,
+    args: dict[str, Any],
+    stages: list[StageModel],
+    query: str,
 ) -> StageModel | Outcome:
     """Стадия воронки по названию: StageModel, либо Outcome (не найдена / выберите)."""
     if args.get("_stage_id"):
@@ -416,7 +430,9 @@ async def _move_deal_run(ctx: AIContext, args: dict[str, Any]):
 
 async def _move_deal_commit(ctx: AIContext, args: dict[str, Any]) -> str:
     await ctx.deals.move_deal(
-        int(args["deal_id"]), DealMove(stage_id=int(args["stage_id"]), lost_reason=args.get("lost_reason")), ctx.user
+        int(args["deal_id"]),
+        DealMove(stage_id=int(args["stage_id"]), lost_reason=args.get("lost_reason")),
+        ctx.user,
     )
     return f"✅ Сделка «{args['deal_title']}» переведена на стадию «{args['stage_name']}»."
 
@@ -439,13 +455,20 @@ async def _add_note_run(ctx: AIContext, args: dict[str, Any]):
     return Confirm(
         text=question,
         tool="add_note",
-        args={"client_id": client.id, "client_name": client.name, "type": kind, "text": text},
+        args={
+            "client_id": client.id,
+            "client_name": client.name,
+            "type": kind,
+            "text": text,
+        },
     )
 
 
 async def _add_note_commit(ctx: AIContext, args: dict[str, Any]) -> str:
     await ctx.interactions.create(
-        int(args["client_id"]), InteractionCreate(type=InteractionType(args["type"]), summary=args["text"]), ctx.user
+        int(args["client_id"]),
+        InteractionCreate(type=InteractionType(args["type"]), summary=args["text"]),
+        ctx.user,
     )
     return f"✅ Записано в историю клиента «{args['client_name']}»."
 
@@ -458,7 +481,12 @@ def register(registry: ToolRegistry) -> None:
             description="Найти клиента по названию, телефону или email",
             parameters={
                 "type": "object",
-                "properties": {"query": {"type": "string", "description": "Название компании, ФИО, телефон или email"}},
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Название компании, ФИО, телефон или email",
+                    }
+                },
                 "required": ["query"],
             },
             run=_find_client,
@@ -474,7 +502,12 @@ def register(registry: ToolRegistry) -> None:
             ),
             parameters={
                 "type": "object",
-                "properties": {"client": {"type": "string", "description": "Название клиента, телефон или email"}},
+                "properties": {
+                    "client": {
+                        "type": "string",
+                        "description": "Название клиента, телефон или email",
+                    }
+                },
                 "required": ["client"],
             },
             run=_open_client,
@@ -492,10 +525,23 @@ def register(registry: ToolRegistry) -> None:
             parameters={
                 "type": "object",
                 "properties": {
-                    "mine": {"type": "boolean", "description": "true — только клиенты пользователя («мои клиенты»)"},
-                    "client_type": {"type": "string", "enum": ["company", "person"], "description": "Тип клиента"},
-                    "owner": {"type": "string", "description": "Клиенты этого сотрудника, имя в начальной форме"},
-                    "search": {"type": "string", "description": "Часть названия, телефона или email"},
+                    "mine": {
+                        "type": "boolean",
+                        "description": "true — только клиенты пользователя («мои клиенты»)",
+                    },
+                    "client_type": {
+                        "type": "string",
+                        "enum": ["company", "person"],
+                        "description": "Тип клиента",
+                    },
+                    "owner": {
+                        "type": "string",
+                        "description": "Клиенты этого сотрудника, имя в начальной форме",
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "Часть названия, телефона или email",
+                    },
                 },
                 "required": [],
             },
@@ -510,7 +556,10 @@ def register(registry: ToolRegistry) -> None:
             parameters={
                 "type": "object",
                 "properties": {
-                    "days": {"type": "integer", "description": "Сколько дней без контакта: месяц — 30, неделя — 7"},
+                    "days": {
+                        "type": "integer",
+                        "description": "Сколько дней без контакта: месяц — 30, неделя — 7",
+                    },
                     "all_owners": {
                         "type": "boolean",
                         "description": "Клиенты всех ответственных: «у всех», «по компании» (только admin/manager)",
@@ -529,7 +578,10 @@ def register(registry: ToolRegistry) -> None:
             parameters={
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Название компании или ФИО частного лица"},
+                    "name": {
+                        "type": "string",
+                        "description": "Название компании или ФИО частного лица",
+                    },
                     "client_type": {
                         "type": "string",
                         "enum": ["company", "person"],
@@ -559,13 +611,19 @@ def register(registry: ToolRegistry) -> None:
                         "type": "string",
                         "description": "Название сделки; не названа — подставится автоматически",
                     },
-                    "amount": {"type": "number", "description": "Сумма числом: «150 тысяч» → 150000"},
+                    "amount": {
+                        "type": "number",
+                        "description": "Сумма числом: «150 тысяч» → 150000",
+                    },
                     "currency": {
                         "type": "string",
                         "enum": ["UAH", "USD", "EUR"],
                         "description": "Валюта; не названа — UAH",
                     },
-                    "expected_close_date": {"type": "string", "description": "Ожидаемая дата закрытия YYYY-MM-DD"},
+                    "expected_close_date": {
+                        "type": "string",
+                        "description": "Ожидаемая дата закрытия YYYY-MM-DD",
+                    },
                 },
                 "required": ["client"],
             },
@@ -582,9 +640,18 @@ def register(registry: ToolRegistry) -> None:
                 "type": "object",
                 "properties": {
                     "client": {"type": "string", "description": "Клиент, чья сделка"},
-                    "deal": {"type": "string", "description": "Слова из названия сделки, если у клиента несколько"},
-                    "stage": {"type": "string", "description": "Название целевой стадии"},
-                    "lost_reason": {"type": "string", "description": "Причина, если сделка проиграна"},
+                    "deal": {
+                        "type": "string",
+                        "description": "Слова из названия сделки, если у клиента несколько",
+                    },
+                    "stage": {
+                        "type": "string",
+                        "description": "Название целевой стадии",
+                    },
+                    "lost_reason": {
+                        "type": "string",
+                        "description": "Причина, если сделка проиграна",
+                    },
                 },
                 "required": ["stage"],
             },
@@ -600,9 +667,18 @@ def register(registry: ToolRegistry) -> None:
             parameters={
                 "type": "object",
                 "properties": {
-                    "stage": {"type": "string", "description": "Название стадии воронки"},
-                    "client": {"type": "string", "description": "Показать сделки этого клиента"},
-                    "owner": {"type": "string", "description": "Сделки этого сотрудника, имя в начальной форме"},
+                    "stage": {
+                        "type": "string",
+                        "description": "Название стадии воронки",
+                    },
+                    "client": {
+                        "type": "string",
+                        "description": "Показать сделки этого клиента",
+                    },
+                    "owner": {
+                        "type": "string",
+                        "description": "Сделки этого сотрудника, имя в начальной форме",
+                    },
                     "all_owners": {
                         "type": "boolean",
                         "description": "Сделки всех ответственных (только admin/manager)",
@@ -621,8 +697,14 @@ def register(registry: ToolRegistry) -> None:
             parameters={
                 "type": "object",
                 "properties": {
-                    "mine": {"type": "boolean", "description": "true — только сделки пользователя («мои воронки»)"},
-                    "owner": {"type": "string", "description": "Воронка этого сотрудника, имя в начальной форме"},
+                    "mine": {
+                        "type": "boolean",
+                        "description": "true — только сделки пользователя («мои воронки»)",
+                    },
+                    "owner": {
+                        "type": "string",
+                        "description": "Воронка этого сотрудника, имя в начальной форме",
+                    },
                 },
                 "required": [],
             },

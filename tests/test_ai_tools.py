@@ -75,15 +75,50 @@ def tomorrow_at(hour: int, minute: int = 0) -> tuple[str, str]:
 
 
 # ── реестр и права ───────────────────────────────────────────────────────────
-async def test_plain_user_is_not_offered_create_client(world):
+async def test_any_user_is_offered_create_client_and_must_confirm(world):
+    """Клиента создаёт любой пользователь (как в API); запись всё равно идёт через подтверждение."""
     maker, ids, _ = world
     registry = default_registry()
     async with ai_ctx(maker, ids, "owner") as plain, ai_ctx(maker, ids, "a_manager") as manager:
-        assert "create_client" not in {t["function"]["name"] for t in registry.definitions(plain.user)}
+        assert "create_client" in {t["function"]["name"] for t in registry.definitions(plain.user)}
         assert "create_client" in {t["function"]["name"] for t in registry.definitions(manager.user)}
-        # LLM «придумала» недоступный инструмент — отказ на уровне инструмента, ничего не создаётся
-        out = await call(plain, "create_client", name="Хакер")
+        out = await call(plain, "create_client", name="Новый от обычного")
+        assert isinstance(out, Confirm)  # ничего не создано, пока пользователь не подтвердит
+    async with maker() as s:
+        assert (await s.execute(select(ClientModel).where(ClientModel.name == "Новый от обычного"))).first() is None
+
+
+async def test_role_gate_hides_and_refuses_a_manager_only_tool(world):
+    """Механизм ролевого доступа к инструментам (Tool.allowed): сейчас все боевые инструменты доступны всем, поэтому
+    проверяем его на искусственном инструменте, закрытом для обычного пользователя."""
+    from src.ai.permissions import is_manager
+    from src.ai.registry import Tool, ToolRegistry
+
+    async def never_runs(ctx, args):  # pragma: no cover - до выполнения дело не доходит
+        raise AssertionError("инструмент не должен выполняться без прав")
+
+    async def commit_stub(ctx, args):
+        return "✅ выполнено"
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="manager_only",
+            description="тест",
+            parameters={"type": "object", "properties": {}},
+            run=never_runs,
+            commit=commit_stub,
+            allowed=is_manager,
+        )
+    )
+    maker, ids, _ = world
+    async with ai_ctx(maker, ids, "owner") as plain, ai_ctx(maker, ids, "a_manager") as manager:
+        assert registry.definitions(plain.user) == [] and len(registry.definitions(manager.user)) == 1
+        out = await registry.run(plain, ToolCall("manager_only", {}))
         assert isinstance(out, Refuse) and "нет прав" in out.text
+        # права проверяются повторно при подтверждении: «да» от пользователя без прав не исполняется
+        assert (await registry.commit(plain, "manager_only", {})).startswith("⛔")
+        assert (await registry.commit(manager, "manager_only", {})).startswith("✅")
 
 
 async def test_every_tool_declares_a_valid_schema():

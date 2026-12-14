@@ -142,3 +142,7 @@ def install_dashboard_invalidation() -> None:
     from src.db.rows_changed import install_rows_changed
 
     install_rows_changed()
+    # Сброс кэша списка задач при изменениях из бота, ИИ, админки и планировщика (не только из роутеров)
+    from src.db.task_cache_invalidation import install_task_cache_invalidation
+
+    install_task_cache_invalidation()

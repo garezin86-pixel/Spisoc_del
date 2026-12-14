@@ -17,7 +17,7 @@ JS = "export const answer = 42;\n" * 400  # заведомо больше minimu
 def web(tmp_path):
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<!doctype html><title>t</title>", encoding="utf-8")
-    (tmp_path / "assets" / "index-AbC123.js").write_text(JS, encoding="utf-8")
+    (tmp_path / "assets" / "index-AbC123.js").write_text(JS, encoding="utf-8", newline="\n")
     (tmp_path / "favicon.svg").write_text("<svg/>", encoding="utf-8")
     app = FastAPI()
 
@@ -71,7 +71,8 @@ async def test_no_compression_without_accept_encoding(web):
 async def test_conditional_request_returns_304(web):
     first = await web.get("/assets/index-AbC123.js", headers={"Accept-Encoding": "identity"})
     again = await web.get(
-        "/assets/index-AbC123.js", headers={"If-None-Match": first.headers["etag"], "Accept-Encoding": "identity"}
+        "/assets/index-AbC123.js",
+        headers={"If-None-Match": first.headers["etag"], "Accept-Encoding": "identity"},
     )
     assert again.status_code == 304
 

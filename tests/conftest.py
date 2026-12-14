@@ -172,6 +172,19 @@ def _disable_rate_limits():
 _disable_rate_limits()
 
 
+@pytest.fixture(autouse=True)
+def _restore_cache_manager():
+    """Тесты кэша подменяют cache_manager (fake Redis, режим testing, пометки обхода): возвращаем как было, иначе
+    подмена доживает до следующих тестов в том же процессе и они начинают ходить в чужой Redis."""
+    from src.utils.cache_manager import cache_manager
+
+    saved = (cache_manager.testing, cache_manager.redis, dict(cache_manager._bypass_until))
+    yield
+    cache_manager.testing, cache_manager.redis = saved[0], saved[1]
+    cache_manager._bypass_until.clear()
+    cache_manager._bypass_until.update(saved[2])
+
+
 @pytest_asyncio.fixture
 async def client(engine):
     from fastapi import FastAPI

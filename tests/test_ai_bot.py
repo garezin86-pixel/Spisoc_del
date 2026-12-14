@@ -288,12 +288,12 @@ async def test_names_from_the_database_are_html_escaped(bot_env):
     assert "&lt;b&gt;Хак&lt;/b&gt; &amp; Ко" in shown(status.edit_text) and "<b>Хак</b>" not in shown(status.edit_text)
 
 
-async def test_free_text_for_a_plain_user_cannot_create_clients(bot_env):
+async def test_free_text_for_a_plain_user_asks_to_confirm_creating_a_client(bot_env):
     bot_env.use_llm([call("create_client", name="Подделка")])
     message, status = text_message(TG["owner"], "создай клиента Подделка")
     await ai_bot.handle_text(message, fsm(TG["owner"]))
-    assert "нет прав" in shown(status.edit_text)
-    assert "create_client" not in bot_env.llm.seen[0]["tools"]
+    assert "Создать клиента" in shown(status.edit_text)  # спрашивает подтверждение, ничего не создано
+    assert "create_client" in bot_env.llm.seen[0]["tools"]
     async with bot_env.maker() as s:
         assert (await s.execute(select(ClientModel).where(ClientModel.name == "Подделка"))).first() is None
 
@@ -320,7 +320,7 @@ async def test_voice_read_scenario_uses_role_filtered_tools(bot_env):
     result = shown(status.edit_text)
     assert "🎤" in result and "Давний клиент" in result
     tools = {t["function"]["name"] for t in stt.await_args.kwargs["tools"]}
-    assert "list_clients_without_contact" in tools and "create_client" not in tools  # обычный сотрудник
+    assert "list_clients_without_contact" in tools and "create_client" in tools  # клиента создаёт любой сотрудник
     assert "больше месяца" in stt.await_args.kwargs["extra_hints"]
 
 

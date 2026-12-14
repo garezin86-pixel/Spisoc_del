@@ -183,34 +183,34 @@ async def test_llm_sees_only_tools_allowed_for_the_user(world):
     async with ai_ctx(maker, ids, "a_manager") as manager:
         await agent.handle_text(manager, "привет", [])
     plain_tools, manager_tools = llm.seen[0]["tools"], llm.seen[1]["tools"]
-    assert "create_client" not in plain_tools and "create_client" in manager_tools
-    assert "create_client" not in llm.seen[0]["hints"] and "create_client" in llm.seen[1]["hints"]
+    assert "create_client" in plain_tools and "create_client" in manager_tools  # клиента создаёт любой
+    assert "create_client" in llm.seen[0]["hints"] and "create_client" in llm.seen[1]["hints"]
     assert {"find_client", "create_deal", "create_task", "list_clients_without_contact"} <= set(plain_tools)
 
 
-async def test_hallucinated_forbidden_tool_is_refused_and_does_nothing(world):
+async def test_plain_user_create_client_waits_for_confirmation_and_unknown_tool_does_nothing(world):
     maker, ids, _ = world
     agent, _ = agent_with([call("create_client", name="Подделка")], [call("несуществующий_инструмент")])
     async with ai_ctx(maker, ids, "owner") as ctx:
         turn = await agent.handle_text(ctx, "создай клиента Подделка", [])
-        assert turn.pending is None and "нет прав" in turn.messages[0]
+        assert turn.pending is not None and turn.pending.tool == "create_client"  # ждёт «да», сам ничего не создаёт
         unknown = await agent.handle_text(ctx, "…", [])
         assert "Неизвестная команда" in unknown.messages[0]
     async with maker() as s:
         assert (await s.execute(select(ClientModel).where(ClientModel.name == "Подделка"))).first() is None
 
 
-async def test_rights_are_checked_again_at_commit(world):
-    """Подтверждение, полученное менеджером, не исполняется от имени обычного сотрудника."""
+async def test_confirmed_create_client_belongs_to_the_confirming_user(world):
+    """Клиента создаёт любой сотрудник: после «да» он создан, а ответственным становится тот, кто подтвердил."""
     maker, ids, _ = world
-    agent, _ = agent_with([call("create_client", name="Через подмену")])
-    async with ai_ctx(maker, ids, "a_manager") as manager:
-        turn = await agent.handle_text(manager, "…", [])
+    agent, _ = agent_with([call("create_client", name="Через бота")])
     async with ai_ctx(maker, ids, "owner") as plain:
+        turn = await agent.handle_text(plain, "…", [])
         done = await agent.confirm(plain, turn.pending)
-    assert done.messages[0].startswith("⛔")
+    assert done.messages[0].startswith("✅")
     async with maker() as s:
-        assert (await s.execute(select(ClientModel).where(ClientModel.name == "Через подмену"))).first() is None
+        client = (await s.execute(select(ClientModel).where(ClientModel.name == "Через бота"))).scalar_one()
+        assert client.owner_id == ids["owner"]
 
 
 # ── прочее ───────────────────────────────────────────────────────────────────
