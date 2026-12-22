@@ -28,7 +28,10 @@ from src.models.custom_field import VALUE_COLUMN_BY_TYPE, CustomFieldModel
 from src.models.deal import DealModel
 from src.models.deal_item import DealItemModel
 from src.models.user import UserModel, UserRole
-from src.models.user_custom_table import CELL_VALUE_COLUMN_BY_TYPE, UserCustomTableCellModel
+from src.models.user_custom_table import (
+    CELL_VALUE_COLUMN_BY_TYPE,
+    UserCustomTableCellModel,
+)
 from src.schemas.tables import CellHistory, CellHistoryItem
 from src.services.table_query_service import TableQueryService
 from src.services.table_registry import parse_user_table_source_key
@@ -58,13 +61,23 @@ def _typed(column_type: str, value: Any) -> Any:
 
 
 class TableHistoryService:
-    def __init__(self, session: AsyncSession, query_service: TableQueryService, row_service: UserCustomTableRowService):
+    def __init__(
+        self,
+        session: AsyncSession,
+        query_service: TableQueryService,
+        row_service: UserCustomTableRowService,
+    ):
         self.session = session
         self.query_service = query_service
         self.row_service = row_service
 
     async def cell_history(
-        self, source_key: str, row_id: int, field: str, user: UserModel, limit: int = DEFAULT_LIMIT
+        self,
+        source_key: str,
+        row_id: int,
+        field: str,
+        user: UserModel,
+        limit: int = DEFAULT_LIMIT,
     ) -> CellHistory:
         limit = max(1, min(limit, MAX_LIMIT))
         table_id = parse_user_table_source_key(source_key)
@@ -74,16 +87,30 @@ class TableHistoryService:
 
     # ── своя таблица ─────────────────────────────────────────────────────────
     async def _user_table_cell(
-        self, table_id: int, source_key: str, row_id: int, field: str, user: UserModel, limit: int
+        self,
+        table_id: int,
+        source_key: str,
+        row_id: int,
+        field: str,
+        user: UserModel,
+        limit: int,
     ) -> CellHistory:
         columns = await self.row_service._columns_by_key(table_id, user)  # таблица должна быть видна, иначе 404
         column = columns.get(field)
         if column is None:
             raise HTTPException(422, f"Неизвестная колонка «{field}»")
-        base = {"source": source_key, "row_id": row_id, "field": field, "label": column.name}
+        base = {
+            "source": source_key,
+            "row_id": row_id,
+            "field": field,
+            "label": column.name,
+        }
         if column.data_type == "formula":
             return CellHistory(
-                **base, supported=False, reason="Значение считается по формуле и само не хранится", items=[]
+                **base,
+                supported=False,
+                reason="Значение считается по формуле и само не хранится",
+                items=[],
             )
         row = await self.row_service.row_repo.get_row(table_id, row_id)
         if row is None:
@@ -95,23 +122,44 @@ class TableHistoryService:
         if cell is None:  # ячейку ни разу не заполняли
             return CellHistory(**base, supported=True, items=[])
         attribute = CELL_VALUE_COLUMN_BY_TYPE[column.data_type]
-        return await self._build(base, "user_custom_table_cells", cell.id, attribute, column.data_type, user, limit)
+        return await self._build(
+            base,
+            "user_custom_table_cells",
+            cell.id,
+            attribute,
+            column.data_type,
+            user,
+            limit,
+        )
 
     # ── CRM ─────────────────────────────────────────────────────────────────
     async def _crm_cell(self, source_key: str, row_id: int, field: str, user: UserModel, limit: int) -> CellHistory:
         _, columns = await self.query_service.resolve(source_key, user)  # неизвестный источник — 404
         if user.role not in (UserRole.admin, UserRole.manager):
-            raise HTTPException(403, "История изменений таблиц CRM доступна администраторам и менеджерам")
+            raise HTTPException(
+                403,
+                "История изменений таблиц CRM доступна администраторам и менеджерам",
+            )
         column = columns.get(field)
         if column is None:
             raise HTTPException(422, f"Неизвестная колонка «{field}»")
-        base = {"source": source_key, "row_id": row_id, "field": field, "label": column.label}
+        base = {
+            "source": source_key,
+            "row_id": row_id,
+            "field": field,
+            "label": column.label,
+        }
         unsupported = "Значение собрано из нескольких полей или вычисляется, отдельной истории у него нет"
 
         if field.startswith("cf_"):
             field_id = int(field.removeprefix("cf_"))
             custom = (
-                await self.session.execute(select(CustomFieldModel).where(CustomFieldModel.id == field_id))
+                await self.session.execute(
+                    select(CustomFieldModel).where(
+                        CustomFieldModel.id == field_id,
+                        CustomFieldModel.not_deleted_filter(),
+                    )
+                )
             ).scalar_one_or_none()
             if custom is None:
                 raise HTTPException(422, f"Неизвестная колонка «{field}»")
@@ -121,12 +169,22 @@ class TableHistoryService:
             if value is None:
                 return CellHistory(**base, supported=True, items=[])
             attribute = VALUE_COLUMN_BY_TYPE[custom.field_type]
-            return await self._build(base, "custom_field_values", value.id, attribute, column.type, user, limit)
+            return await self._build(
+                base,
+                "custom_field_values",
+                value.id,
+                attribute,
+                column.type,
+                user,
+                limit,
+            )
 
         model = _CRM_MODELS.get(source_key)
         if model is None or column.linked or field not in sa_inspect(model).columns.keys():
             return CellHistory(**base, supported=False, reason=unsupported, items=[])
-        exists = (await self.session.execute(select(model.id).where(model.id == row_id))).first()
+        exists = (
+            await self.session.execute(select(model.id).where(model.id == row_id, model.not_deleted_filter()))
+        ).first()
         if exists is None:
             raise HTTPException(404, "Строка не найдена")
         return await self._build(base, model.__tablename__, row_id, field, column.type, user, limit)
@@ -169,8 +227,8 @@ class TableHistoryService:
                 user_name=e.user.username if e.user is not None else None,
                 old=old_values[i],
                 new=new_values[i],
-                old_label=labels.get(old_values[i]) if column_type in _LINK_TYPES else None,
-                new_label=labels.get(new_values[i]) if column_type in _LINK_TYPES else None,
+                old_label=(labels.get(old_values[i]) if column_type in _LINK_TYPES else None),
+                new_label=(labels.get(new_values[i]) if column_type in _LINK_TYPES else None),
             )
             for i, e in enumerate(entries)
         ]
