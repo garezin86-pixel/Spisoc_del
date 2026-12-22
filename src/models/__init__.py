@@ -17,6 +17,7 @@ from src.models.personal_access_token import PersonalAccessTokenModel
 from src.models.project import ProjectModel
 from src.models.push_subscription import PushSubscriptionModel
 from src.models.scheduled_event import ScheduledEventModel
+from src.models.table_cell_fill import TableCellFillModel
 from src.models.table_view import TableViewModel
 from src.models.tag import TagModel, task_tags
 from src.models.task import SpisokModel
@@ -71,6 +72,7 @@ __all__ = [
     "UserCustomTableRowModel",
     "UserCustomTableCellModel",
     "UserCustomTableMemberModel",
+    "TableCellFillModel",
     "TableViewModel",
     "CustomFieldModel",
     "CustomFieldValueModel",

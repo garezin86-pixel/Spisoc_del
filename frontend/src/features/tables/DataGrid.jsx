@@ -1,12 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CellEditor } from "./CellEditor";
 import { cellKey, editorKind, moveSelection, selectionAfterCommit } from "./cellEdit";
 import { toClipboardText } from "./clipboard";
 import { inRect, rangeToMatrix, rectCells, selectionRect } from "./paste";
-import { formatCell, sortDirection } from "./tableLogic";
+import { conditionalColor, groupRules, todayNumber } from "./conditional";
+import { ColumnMenu } from "./ColumnMenu";
+import { aggregateFor } from "./columnAggregates";
+import { aggregateOfItem, buildMenuItems } from "./columnMenuItems";
+import { FILL_PALETTE, AGGREGATES, fillCells, fillClass, isSummable, totalCellText } from "./layout";
+import { formatCell, sortDirection, sortPosition } from "./tableLogic";
 
 const NAV_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"];
 const ARROW_KEYS = NAV_KEYS.slice(0, 4);
+const DEFAULT_COL_WIDTH = 160; // колонка без сохранённой ширины, когда у остальных она уже задана
 
 // Таблица строк: заголовки с сортировкой, значения по типам, выделение ячейки и правка с клавиатуры и мыши.
 //  · стрелки/Home/End — перемещение, Enter/F2/двойной щелчок — правка, набор текста — правка с заменой значения,
@@ -18,11 +24,26 @@ const ARROW_KEYS = NAV_KEYS.slice(0, 4);
 //    верхнего левого угла выделения (onPasteText), Delete очищает диапазон (onClearRange), Ctrl+D заполняет вниз
 //    значением первой строки (onFillDown). Саму запись и подтверждение ведёт родитель (этап 10);
 //  · onDeleteRow(row) — если передан, в конце каждой строки кнопка удаления (свои таблицы, этап 7.5);
-//  · onEditingChange(true|false) — открылся или закрылся редактор: пока он открыт, родитель не подменяет строки.
+//  · onEditingChange(true|false) — открылся или закрылся редактор: пока он открыт, родитель не подменяет строки;
+//  · оформление (необязательно): layout — ширины колонок и закрепление первой колонки; onResizeColumn(key, width,
+//    snapshot, final) и onResetWidth(key) — изменение ширины за край заголовка; totals и aggregate — итоговая строка;
+//    fills — заливка ячеек { rowId: { колонка: цвет } }, canFill и onFill(cells, color) — панель цветов над таблицей;
+//  · onUndo / onRedo — Ctrl+Z и Ctrl+Y (Ctrl+Shift+Z); саму историю ведёт родитель;
+//  · rules — правила условного форматирования (conditional.js); цвет, поставленный вручную, сильнее правила;
+//  · columnAggs и onSetColumnAggregate — функция итога для каждой числовой колонки (иначе общая `aggregate`);
+//  · onSetSort(key, "asc"|"desc"|null, { add, remove }), onHideColumn(key), onToggleFreeze(), onMoveColumn(key, ±1), onFilterColumn(key) —
+//    действия меню заголовка (правый щелчок или ▾); onReorderColumns(from, to) — перетаскивание заголовков;
+//  · onSort(key, { multi }) — щелчок по заголовку; с Shift колонка добавляется к сортировке (до трёх колонок);
+//  · onShowHistory(rowId, columnKey) — «История изменений ячейки» в меню ячейки (правый щелчок или Shift+F10);
+//  · Ctrl+A выделяет всю страницу, Ctrl+C копирует выделение, Ctrl+Shift+C — вместе со строкой заголовков.
 export function DataGrid({
     columns, items, sort, onSort, loading,
     editable = () => false, onEdit = () => ({ ok: true }), cellErrors = {}, pending = {}, users = [], usersById = {},
     onEditingChange, onDeleteRow, onPasteText, onClearRange, onFillDown,
+    layout = null, onResizeColumn, onResetWidth, totals = null, aggregate = "sum", fills = {}, canFill = false, onFill,
+    onUndo, onRedo, rules = [],
+    columnAggs = {}, onSetColumnAggregate, onSetSort, onHideColumn, onToggleFreeze, onMoveColumn, onReorderColumns, onFilterColumn,
+    onShowHistory,
 }) {
     const [selected, setSelected] = useState(null);
     const [extent, setExtent] = useState(null); // противоположный угол выделенного диапазона; null — выделена одна ячейка
@@ -35,6 +56,85 @@ export function DataGrid({
     const rect = sel ? selectionRect(sel, end) : null;
     const multi = rect !== null && rectCells(rect) > 1;
     const selectCell = next => { setSelected(next); setExtent(null); };
+    const [cellMenu, setCellMenu] = useState(null); // { rowId, key, x, y } — меню ячейки
+    const openCellMenu = (r, ci, x, y) => {
+        const row = items[r];
+        if (row) setCellMenu({ rowId: row._id, key: columns[ci].key, x, y });
+    };
+    const [dragKey, setDragKey] = useState(null); // колонка, которую тащат за заголовок
+    const [overKey, setOverKey] = useState(null); // колонка, над которой она сейчас
+    const copyWithHeaders = useRef(false);
+    const [menu, setMenu] = useState(null); // { key, x, y, trigger } — открытое меню заголовка
+    const openMenu = (column, x, y, trigger) => setMenu({ key: column.key, x, y, trigger });
+    const closeMenu = restoreFocus => {
+        const trigger = menu?.trigger;
+        setMenu(null);
+        if (restoreFocus) trigger?.focus?.();
+    };
+    const menuColumn = menu ? columns.find(c => c.key === menu.key) : null;
+    const menuItems = menuColumn ? buildMenuItems({
+        column: menuColumn, sortDir: sortDirection(sort, menuColumn.key), sortCount: sort?.length ?? 0,
+        canHide: columns.length > 1 && !!onHideColumn,
+        canMoveLeft: !!onMoveColumn && columns[0]?.key !== menuColumn.key, canMoveRight: !!onMoveColumn && columns.at(-1)?.key !== menuColumn.key,
+        canFilter: !!onFilterColumn && !!menuColumn.filterable, canSelect: rowCount > 0,
+        isFirst: columns[0]?.key === menuColumn.key && !!onToggleFreeze, frozen: !!layout?.freeze,
+        hasWidth: layout?.widths?.[menuColumn.key] !== undefined && !!onResetWidth,
+        aggregate: onSetColumnAggregate && isSummable(menuColumn) ? aggregateFor(columnAggs, menuColumn.key, aggregate) : null,
+    }) : [];
+    const chooseMenuItem = id => {
+        const key = menu.key;
+        const fn = aggregateOfItem(id);
+        setMenu(null);
+        if (fn) onSetColumnAggregate?.(key, fn);
+        else if (id === "sort-asc") onSetSort?.(key, "asc");
+        else if (id === "sort-desc") onSetSort?.(key, "desc");
+        else if (id === "sort-add-asc") onSetSort?.(key, "asc", { add: true });
+        else if (id === "sort-add-desc") onSetSort?.(key, "desc", { add: true });
+        else if (id === "sort-remove") onSetSort?.(key, null, { remove: true });
+        else if (id === "sort-clear") onSetSort?.(key, null);
+        else if (id === "filter") onFilterColumn?.(key);
+        else if (id === "move-left") onMoveColumn?.(key, -1);
+        else if (id === "move-right") onMoveColumn?.(key, 1);
+        else if (id === "select-column") {
+            const c = columns.findIndex(col => col.key === key);
+            selectCell({ r: 0, c });
+            setExtent({ r: rowCount - 1, c }); // вся колонка страницы; дальше Ctrl+C
+            wrapRef.current?.focus();
+            return;
+        }
+        else if (id === "hide") onHideColumn?.(key);
+        else if (id === "freeze") onToggleFreeze?.();
+        else if (id === "reset-width") onResetWidth?.(key);
+        menu.trigger?.focus?.();
+    };
+    const rulesByColumn = useMemo(() => groupRules(rules), [rules]);
+    const today = todayNumber();
+    const sized = !!layout && Object.keys(layout.widths).length > 0;
+    const frozen = !!layout?.freeze;
+    const widthOf = c => layout?.widths[c.key] ?? DEFAULT_COL_WIDTH;
+    const tableWidth = sized ? columns.reduce((sum, c) => sum + widthOf(c), onDeleteRow ? 48 : 0) : undefined;
+
+    // Ширина колонки: тянем за правый край заголовка. Первое движение фиксирует ширину всех колонок (snapshot),
+    // чтобы остальные не «прыгнули»; запоминается, когда кнопку отпустили.
+    const startResize = (e, key, index) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const heads = wrapRef.current?.querySelectorAll("thead th") ?? [];
+        const snapshot = {};
+        columns.forEach((c, i) => { snapshot[c.key] = heads[i]?.getBoundingClientRect().width ?? DEFAULT_COL_WIDTH; });
+        const startX = e.clientX;
+        const startWidth = snapshot[columns[index].key];
+        const move = ev => onResizeColumn?.(key, startWidth + (ev.clientX - startX), snapshot, false);
+        const up = ev => {
+            window.removeEventListener("mousemove", move);
+            window.removeEventListener("mouseup", up);
+            onResizeColumn?.(key, startWidth + (ev.clientX - startX), snapshot, true);
+        };
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", up);
+    };
+    const hasMenu = !!(onSetSort || onHideColumn || onSetColumnAggregate);
+    const paint = color => { if (rect && onFill) onFill(fillCells({ columns, items, rect }), color); };
 
     useEffect(() => {
         if (!sel) return;
@@ -56,6 +156,20 @@ export function DataGrid({
 
     const onKeyDown = e => {
         if (editing || e.target !== e.currentTarget) return; // клавиши редактора обрабатывает редактор
+        // Отмена и повтор по физическим клавишам Z/Y, чтобы работали и в русской раскладке
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyZ" || e.code === "KeyY")) {
+            e.preventDefault();
+            if (e.code === "KeyY" || e.shiftKey) onRedo?.();
+            else onUndo?.();
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyA" && rowCount && colCount) {
+            e.preventDefault(); // выделить всю страницу; Ctrl+C скопирует её в Excel
+            selectCell({ r: 0, c: 0 });
+            setExtent({ r: rowCount - 1, c: colCount - 1 });
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyC") copyWithHeaders.current = true; // само копирование сделает событие copy
         if (!sel) {
             if (rowCount && (NAV_KEYS.includes(e.key) || e.key === "Enter")) { e.preventDefault(); selectCell({ r: 0, c: 0 }); }
             return;
@@ -109,7 +223,11 @@ export function DataGrid({
     const onCopy = e => {
         if (editing || e.target !== e.currentTarget || !rect) return;
         e.preventDefault();
-        e.clipboardData.setData("text/plain", toClipboardText(rangeToMatrix({ columns, items, rect })));
+        const matrix = rangeToMatrix({ columns, items, rect });
+        const withHeaders = copyWithHeaders.current;
+        copyWithHeaders.current = false;
+        if (withHeaders) matrix.unshift(columns.slice(rect.c0, rect.c1 + 1).map(c => c.label));
+        e.clipboardData.setData("text/plain", toClipboardText(matrix));
     };
     const onPaste = e => {
         if (editing || e.target !== e.currentTarget || !rect || !onPasteText) return;
@@ -119,28 +237,93 @@ export function DataGrid({
     };
 
     return (
+        <>
+        {canFill && onFill && (
+            <div className="tbl-fillbar" role="group" aria-label="Заливка выделенных ячеек">
+                <span className="tbl-fillbar-label">Заливка{rect ? ` (${rectCells(rect)})` : ""}:</span>
+                {FILL_PALETTE.map(p => (
+                    <button
+                        key={p.key} type="button" className={`tbl-swatch ${fillClass(p.key)}`} disabled={!rect}
+                        title={p.label} aria-label={`Залить: ${p.label}`} onClick={() => paint(p.key)}
+                    />
+                ))}
+                <button type="button" className="btn btn-ghost btn-sm" disabled={!rect} onClick={() => paint(null)}>Снять заливку</button>
+                {!rect && <span className="tbl-fillbar-hint">выберите ячейку или диапазон (Shift+щелчок)</span>}
+            </div>
+        )}
         <div
             ref={wrapRef} className={`tbl-wrap${loading ? " is-loading" : ""}`} aria-busy={loading}
             tabIndex={0} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} aria-label="Таблица: стрелки перемещают, Enter правит"
+            onContextMenu={onShowHistory ? e => {
+                // Клавиша меню / Shift+F10 даёт событие на самой таблице: открываем меню у выделенной ячейки
+                if (e.defaultPrevented || e.target !== e.currentTarget || !sel) return;
+                e.preventDefault();
+                const td = wrapRef.current?.querySelector(`[data-cell="${sel.r}:${sel.c}"]`);
+                const box = td?.getBoundingClientRect();
+                openCellMenu(sel.r, sel.c, box?.left ?? 0, box?.bottom ?? 0);
+            } : undefined}
         >
-            <table className="tbl-grid" role="grid">
+            <table className={`tbl-grid${sized ? " is-sized" : ""}${frozen ? " has-frozen" : ""}`} role="grid" style={sized ? { width: tableWidth } : undefined}>
+                {sized && (
+                    <colgroup>
+                        {columns.map(c => <col key={c.key} style={{ width: widthOf(c) }} />)}
+                        {onDeleteRow && <col style={{ width: 48 }} />}
+                    </colgroup>
+                )}
                 <thead>
                     <tr>
-                        {columns.map(c => {
+                        {columns.map((c, index) => {
                             const dir = sortDirection(sort, c.key);
+                            const headClasses = [c.type === "number" ? "tbl-num" : "", frozen && index === 0 ? "tbl-frozen" : "", hasMenu ? "has-colmenu" : ""].filter(Boolean).join(" ");
                             return (
                                 <th
-                                    key={c.key} scope="col" className={c.type === "number" ? "tbl-num" : undefined}
+                                    key={c.key} scope="col"
+                                    className={[headClasses, dragKey === c.key ? "is-dragging" : "", dragKey && overKey === c.key && dragKey !== c.key ? "is-drop-target" : ""].filter(Boolean).join(" ") || undefined}
+                                    draggable={!!onReorderColumns}
+                                    onDragStart={onReorderColumns ? e => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.key); setDragKey(c.key); } : undefined}
+                                    onDragOver={onReorderColumns && dragKey ? e => { if (dragKey === c.key) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; setOverKey(c.key); } : undefined}
+                                    onDragLeave={onReorderColumns ? () => setOverKey(k => (k === c.key ? null : k)) : undefined}
+                                    onDrop={onReorderColumns ? e => { e.preventDefault(); if (dragKey && dragKey !== c.key) onReorderColumns(dragKey, c.key); setDragKey(null); setOverKey(null); } : undefined}
+                                    onDragEnd={onReorderColumns ? () => { setDragKey(null); setOverKey(null); } : undefined}
                                     aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}
+                                    onContextMenu={hasMenu ? e => {
+                                        e.preventDefault();
+                                        // Клавиша меню даёт событие без координат: тогда открываем у кнопки заголовка
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        const fromKeyboard = e.clientX === 0 && e.clientY === 0;
+                                        openMenu(c, fromKeyboard ? rect.left : e.clientX, fromKeyboard ? rect.bottom : e.clientY, e.currentTarget.querySelector(".tbl-th-btn"));
+                                    } : undefined}
                                 >
                                     <button
-                                        type="button" className="tbl-th-btn" disabled={!c.sortable} onClick={() => onSort(c.key)}
+                                        type="button" className="tbl-th-btn" disabled={!c.sortable} onClick={e => onSort(c.key, { multi: e.shiftKey })}
+                                        title={c.sortable ? "Щелчок — сортировка; Shift+щелчок — добавить к сортировке" : undefined}
                                         title={c.sortable ? "Сортировать" : "По этой колонке сортировать нельзя"}
                                     >
                                         <span>{c.label}</span>
                                         {c.linked && <span className="tbl-ro-mark" title="Из связанной записи или расчётная: только чтение">🔒</span>}
-                                        {dir && <span className="tbl-sort-mark" aria-hidden="true">{dir === "asc" ? "▲" : "▼"}</span>}
+                                        {dir && <span className="tbl-sort-mark" aria-hidden="true">{(sort?.length ?? 0) > 1 ? sortPosition(sort, c.key) : ""}{dir === "asc" ? "▲" : "▼"}</span>}
                                     </button>
+                                    {hasMenu && (
+                                        <button
+                                            type="button" className="tbl-colmenu-btn" aria-haspopup="menu" aria-expanded={menu?.key === c.key}
+                                            aria-label={`Меню колонки «${c.label}»`} title="Меню колонки"
+                                            onClick={e => {
+                                                e.stopPropagation();
+                                                const rect = e.currentTarget.getBoundingClientRect();
+                                                if (menu?.key === c.key) setMenu(null);
+                                                else openMenu(c, rect.left, rect.bottom + 2, e.currentTarget);
+                                            }}
+                                        >▾</button>
+                                    )}
+                                    {onResizeColumn && (
+                                        <span
+                                            className="tbl-resize" role="separator" aria-orientation="vertical"
+                                            title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"
+                                            onMouseDown={e => startResize(e, c.key, index)}
+                                            onClick={e => e.stopPropagation()}
+                                            onDoubleClick={() => onResetWidth?.(c.key)}
+                                        />
+                                    )}
                                 </th>
                             );
                         })}
@@ -161,6 +344,7 @@ export function DataGrid({
                                     isSelected ? "tbl-selected" : "", multi && inRect(rect, r, ci) ? "tbl-range" : "",
                                     isEditing ? "tbl-editing" : "",
                                     cellErrors[key] ? "tbl-cell-error" : "", pending[key] ? "tbl-pending" : "",
+                                    fillClass(fills?.[String(row._id)]?.[c.key] ?? conditionalColor(rulesByColumn[c.key], row[c.key], c, today)), frozen && ci === 0 ? "tbl-frozen" : "",
                                 ].filter(Boolean).join(" ");
                                 return (
                                     <td
@@ -173,6 +357,12 @@ export function DataGrid({
                                             if (!isEditing) wrapRef.current?.focus();
                                         }}
                                         onDoubleClick={() => startEdit(r, ci)}
+                                        onContextMenu={onShowHistory ? e => {
+                                            e.preventDefault();
+                                            if (!(multi && inRect(rect, r, ci))) selectCell({ r, c: ci }); // внутри выделенного диапазона выделение не сбрасываем
+                                            wrapRef.current?.focus();
+                                            openCellMenu(r, ci, e.clientX, e.clientY);
+                                        } : undefined}
                                     >
                                         {isEditing ? (
                                             <CellEditor
@@ -191,7 +381,44 @@ export function DataGrid({
                         </tr>
                     ))}
                 </tbody>
+                {totals && (
+                    <tfoot>
+                        <tr className="tbl-totals-row" title={`Итоги по всем строкам под условиями (${totals.rows ?? 0})`}>
+                            {columns.map((c, ci) => {
+                                const fn = aggregateFor(columnAggs, c.key, aggregate);
+                                const text = totalCellText(c, totals, fn);
+                                const label = ci === 0 && !text && !isSummable(c) ? "Итого" : "";
+                                const classes = [c.type === "number" ? "tbl-num" : "", frozen && ci === 0 ? "tbl-frozen" : ""].filter(Boolean).join(" ");
+                                return (
+                                    <td key={c.key} className={classes || undefined}>
+                                        {text || label}
+                                        {onSetColumnAggregate && isSummable(c) && (
+                                            <select
+                                                className="tbl-total-fn" value={fn} aria-label={`Итог колонки «${c.label}»`} title="Функция итога"
+                                                onChange={e => onSetColumnAggregate(c.key, e.target.value)}
+                                            >
+                                                {AGGREGATES.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+                                            </select>
+                                        )}
+                                    </td>
+                                );
+                            })}
+                            {onDeleteRow && <td className="tbl-act-col" />}
+                        </tr>
+                    </tfoot>
+                )}
             </table>
         </div>
+        {cellMenu && (
+            <ColumnMenu
+                items={[{ id: "history", kind: "action", label: "История изменений ячейки…" }]} x={cellMenu.x} y={cellMenu.y} label="Меню ячейки"
+                onSelect={() => { const { rowId, key } = cellMenu; setCellMenu(null); onShowHistory?.(rowId, key); }}
+                onClose={restoreFocus => { setCellMenu(null); if (restoreFocus) wrapRef.current?.focus(); }}
+            />
+        )}
+        {menu && menuColumn && (
+            <ColumnMenu items={menuItems} x={menu.x} y={menu.y} label={`Меню колонки «${menuColumn.label}»`} onSelect={chooseMenuItem} onClose={closeMenu} />
+        )}
+        </>
     );
 }

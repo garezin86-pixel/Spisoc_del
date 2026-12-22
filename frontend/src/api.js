@@ -135,6 +135,11 @@ async function tryRefreshToken() {
     return _refreshPromise;
 }
 
+/** Обновить access-токен снаружи apiRequest (например, для WebSocket). Не перезагружает страницу при неудаче: решает вызывающий. */
+export function refreshAccessToken() {
+    return tryRefreshToken();
+}
+
 // Сессия закончилась: access-токен отклонён, а обновить его не удалось. Вызывающий код получает ошибку и может откатить
 // оптимистичные изменения (раньше apiRequest возвращал null, и откат не срабатывал).
 export class AuthExpiredError extends Error {
@@ -183,6 +188,8 @@ export async function apiRequest({
         method,
         headers,
         body: body === null ? null : isForm ? body : JSON.stringify(body),
+        // Ответ API не должен браузерно кэшироваться: иначе после обновления страницы виден прежний статус задачи.
+        cache: "no-store",
     });
 
     // ── Автообновление токена при 401 ────────────────────────────────────────
@@ -203,6 +210,7 @@ export async function downloadFile({ path, token, fallbackName = "export.csv", _
     const accessToken = token || getAccessToken();
     const response = await fetch(`${API_BASE}${path}`, {
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+        cache: "no-store",
     });
     if (response.status === 401 && accessToken && !_retry) {
         const newAccessToken = await refreshOrExpire();

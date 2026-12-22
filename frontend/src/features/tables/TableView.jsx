@@ -8,21 +8,34 @@ import { CustomFieldsModal } from "./CustomFieldsModal";
 import { FilterBar } from "./FilterBar";
 import { ImportRowsModal } from "./ImportRowsModal";
 import { PasteDialog } from "./PasteDialog";
+import { CellHistoryModal } from "./CellHistoryModal";
+import { RulesModal } from "./RulesModal";
+import { loadColumnAggregates, saveColumnAggregates, withColumnAggregate } from "./columnAggregates";
+import { loadRules, saveRules } from "./conditional";
 import { ReportView } from "./ReportView";
 import { SaveViewModal } from "./SaveViewModal";
 import { TableSettingsModal } from "./TableSettingsModal";
 import { cellKey, createRowQueue, isCellEditable, parseCellInput, patchRow, sameValue, saveCell } from "./cellEdit";
 import { FLUSH_DELAY_MS, addEvent, emptyBatch, mergeRows, planRefresh, pruneToMeta } from "./liveSync";
-import { addUserRow, deleteUserRow, deleteView, getMeta, getRows, getUserTable, listViews, patchCell, updateView } from "./tablesApi";
+import {
+    addUserRow, deleteUserRow, deleteView, getMeta, getRows, getTotals, getUserTable, listViews, pasteCells, patchCell, restoreUserRow, setFills, updateView,
+} from "./tablesApi";
 import { parseClipboard } from "./clipboard";
 import { entityForSource } from "./customFields";
-import { clearMatrix, errorsByCell, fillDownMatrix, pasteSummary, planPaste } from "./paste";
+import { clearMatrix, describeError, errorsByCell, fillDownMatrix, pasteSummary, planPaste } from "./paste";
 import { MODES, canExport, exportFallbackName, exportPath } from "./reports";
 import { NO_VIEW, applyViewToMeta, definitionOf, droppedNotice, isDirty } from "./views";
 import { ViewsBar } from "./ViewsBar";
 import { lastPageAfterAdd, tableActions } from "./userTables";
 import {
-    PAGE_SIZE, columnsByKeys, loadColumnPrefs, moveColumn, nextSort, saveColumnPrefs, toggleColumn, visibleColumnKeys,
+    canRedo, canUndo, cellsPayload, commit, describeEntry, emptyHistory, fillsAfter, fillsPayload, pasteEntry, peek, record, rowsAction,
+} from "./history";
+import {
+    AGGREGATES, applyFills, emptyLayout, isSummable, loadLayout, saveLayout, withSnapshot, withWidth,
+} from "./layout";
+import {
+    PAGE_SIZE, columnsByKeys, loadColumnPrefs, moveColumn, nextSort, nextSortMulti, removeSortKey, reorderColumn, saveColumnPrefs, setSortKey,
+    toggleColumn, visibleColumnKeys,
 } from "./tableLogic";
 
 const EMPTY = { items: [], total: 0, pages: 1 };
@@ -66,6 +79,18 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [actionError, setActionError] = useState(null);
     const [cellErrors, setCellErrors] = useState({});
     const [pending, setPending] = useState({});
+    const [search, setSearch] = useState(""); // что набрано в поле
+    const [searchQuery, setSearchQuery] = useState(""); // что ушло на сервер (после паузы в наборе)
+    const [layout, setLayout] = useState(() => loadLayout(source)); // ширины, закрепление, функция итогов: хранится в браузере
+    const [totals, setTotals] = useState(null);
+    const [totalsKey, setTotalsKey] = useState(0); // растёт, когда значения изменились и итоги надо пересчитать
+    const [history, setHistory] = useState(emptyHistory); // отмена и повтор (Ctrl+Z / Ctrl+Y)
+    const [historyBusy, setHistoryBusy] = useState(false);
+    const [rules, setRules] = useState(() => loadRules(source)); // условное форматирование: хранится в браузере по источнику
+    const [showRules, setShowRules] = useState(false);
+    const [historyCell, setHistoryCell] = useState(null); // { rowId, key } — открыта «История изменений ячейки»
+    const [filterRequest, setFilterRequest] = useState(null); // из меню колонки: «Фильтр по этой колонке»
+    const [columnAggs, setColumnAggs] = useState(() => loadColumnAggregates(source)); // функция итога для каждой колонки отдельно
     const { users, usersById } = useUsersMap(token);
     const isUserTable = source.startsWith(USER_TABLE_PREFIX);
     const tableId = isUserTable ? source.slice(USER_TABLE_PREFIX.length) : null;
@@ -77,7 +102,12 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const itemsRef = useRef([]);
     const versionsRef = useRef(new Map()); // свежие версии строк, пока React ещё не перерисовал: нужны следующей правке в очереди
     const queueRef = useRef(createRowQueue());
-    const paramsRef = useRef({ keys: [], filters: [], sort: [], page: 1 });
+    const paramsRef = useRef({ keys: [], filters: [], sort: [], search: "", page: 1 });
+    const layoutRef = useRef(layout);
+    layoutRef.current = layout;
+    const historyRef = useRef(history);
+    historyRef.current = history;
+    const pasteEntryRef = useRef(null); // запись истории для вставки, ждущей подтверждения
     const pendingRef = useRef({});
     const metaLoadedRef = useRef(false); // первая загрузка /meta уже была: дальше обновляем «тихо»
     const liveSeqRef = useRef(0); // номер последнего фонового обновления строк
@@ -124,12 +154,12 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const keysId = keys.join(",");
     const filtersId = JSON.stringify(filters);
     const sortId = JSON.stringify(sort);
-    paramsRef.current = { keys, filters, sort, page };
+    paramsRef.current = { keys, filters, sort, search: searchQuery, page };
     useEffect(() => {
         if (!meta || !keys.length) return;
         const id = ++requestRef.current;
         setLoading(true);
-        getRows(token, source, { columns: keys, filters, sort, page, size: PAGE_SIZE })
+        getRows(token, source, { columns: keys, filters, sort, search: searchQuery, page, size: PAGE_SIZE })
             .then(result => {
                 if (requestRef.current !== id) return;
                 if (page > result.pages && result.pages >= 1) { setPage(result.pages); return; } // страница опустела (строки удалили)
@@ -141,18 +171,38 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             .finally(() => { if (requestRef.current === id) setLoading(false); });
         // keysId, filtersId и sortId заменяют сами массивы: иначе запрос уходил бы при каждой перерисовке
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [token, source, meta, keysId, filtersId, sortId, page, reloadKey]);
+    }, [token, source, meta, keysId, filtersId, sortId, searchQuery, page, reloadKey]);
+
+    // Поиск уходит на сервер после паузы в наборе, а не на каждую букву
+    useEffect(() => {
+        const text = search.trim();
+        if (text === searchQuery) return undefined;
+        const timer = setTimeout(() => { setSearchQuery(text); setPage(1); }, 350);
+        return () => clearTimeout(timer);
+    }, [search, searchQuery]);
+
+    // Итоги по ВСЕМ строкам под фильтрами и поиском, не по странице. Сбой итогов не мешает таблице: строка просто не показывается.
+    useEffect(() => {
+        if (!meta || mode !== MODES.table || !keys.length) { setTotals(null); return undefined; }
+        if (!columnsByKeys(meta, keys).some(isSummable)) { setTotals(null); return undefined; }
+        let cancelled = false;
+        getTotals(token, source, { columns: keys, filters, search: searchQuery })
+            .then(t => { if (!cancelled) setTotals(t); })
+            .catch(() => { if (!cancelled) setTotals(null); });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [token, source, meta, mode, keysId, filtersId, searchQuery, totalsKey, reloadKey]);
 
     // Фоновое обновление страницы по событию: без индикатора загрузки, без сброса выделения. Если за это время
     // началась обычная загрузка (смена страницы, фильтра) или более новое обновление — этот ответ устарел.
     const refreshRows = useCallback(async ({ force }) => {
-        const { keys: k, filters: f, sort: s, page: p } = paramsRef.current;
+        const { keys: k, filters: f, sort: s, search: q, page: p } = paramsRef.current;
         if (!k.length) return;
         const requestId = requestRef.current;
         const liveId = ++liveSeqRef.current;
         let result;
         try {
-            result = await getRows(token, source, { columns: k, filters: f, sort: s, page: p, size: PAGE_SIZE });
+            result = await getRows(token, source, { columns: k, filters: f, sort: s, search: q, page: p, size: PAGE_SIZE });
         } catch {
             return; // фоновое обновление не критично: следующее событие или ручная перезагрузка поправят
         }
@@ -165,7 +215,12 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             versionOf: row => versionsRef.current.get(row._id) ?? row._version,
         });
         for (const id of merged.replacedIds) versionsRef.current.delete(id); // у строки с сервера версия новее нашей
-        setData(d => (merged.changed || d.total !== result.total || d.pages !== result.pages ? { ...result, items: merged.items } : d));
+        setData(d => (
+            merged.changed || d.total !== result.total || d.pages !== result.pages
+            || JSON.stringify(d.fills ?? {}) !== JSON.stringify(result.fills ?? {})
+                ? { ...result, items: merged.items } : d
+        ));
+        if (merged.changed) setTotalsKey(n => n + 1);
         setError(null);
     }, [token, source]);
 
@@ -207,7 +262,19 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const editable = useCallback(column => isCellEditable(column, { canManage, canEditRows }), [canManage, canEditRows]);
 
     // Структура или данные изменились из окон (импорт, настройки): перечитываем колонки и строки сразу, не дожидаясь события
-    const refreshAll = useCallback(() => { setMetaReloadKey(n => n + 1); setReloadKey(n => n + 1); }, []);
+    // История: действие попадает в неё только после того, как сервер его принял
+    const changeHistory = useCallback(change => {
+        const next = change(historyRef.current);
+        historyRef.current = next;
+        setHistory(next);
+    }, []);
+    const remember = useCallback(entry => changeHistory(h => record(h, entry)), [changeHistory]);
+
+    const refreshAll = useCallback(() => {
+        setMetaReloadKey(n => n + 1);
+        setReloadKey(n => n + 1);
+        changeHistory(() => emptyHistory()); // структура могла измениться (импорт, поля): старые записи недостоверны
+    }, [changeHistory]);
 
     // Виды таблицы: список не критичен — при ошибке остаётся прежний, таблица работает без него
     const loadViews = useCallback(async () => {
@@ -248,6 +315,8 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 setPending(p => without(p, key));
                 if (outcome.status === "saved") {
                     setData(d => ({ ...d, items: patchRow(d.items, rowId, outcome.row) })); // и новая версия, и колонки-подписи
+                    setTotalsKey(n => n + 1);
+                    remember({ kind: "cells", label: "правка ячейки", changes: [{ rowId, field, before: previous ?? null, after: parsed.value }] });
                     return;
                 }
                 setData(d => ({ ...d, items: patchRow(d.items, rowId, { [field]: previous }) }));
@@ -255,7 +324,35 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 if (outcome.reload) setReloadKey(n => n + 1); // строка устарела или исчезла — берём свежую
             });
         return { ok: true };
-    }, [token, source]);
+    }, [token, source, remember]);
+
+    // Оформление: ширина колонки, закрепление, функция итогов. Запоминается в браузере, когда действие закончено.
+    const updateLayout = useCallback((change, persist = true) => {
+        const next = change(layoutRef.current);
+        layoutRef.current = next;
+        setLayout(next);
+        if (persist) saveLayout(source, next);
+    }, [source]);
+    const resizeColumn = useCallback((key, width, snapshot, final) => {
+        updateLayout(l => withWidth(withSnapshot(l, snapshot), key, width), final);
+    }, [updateLayout]);
+    const resetWidth = useCallback(key => updateLayout(l => withWidth(l, key, null)), [updateLayout]);
+
+    // Заливка выделенных ячеек: на экране сразу, на сервере одной транзакцией; при отказе возвращаем прежнюю
+    const paintCells = useCallback((cells, color) => {
+        if (!cells.length) return;
+        const before = data.fills ?? {};
+        // Прежние цвета снимаются сразу, до запроса: к его ответу данные на экране уже могут быть другими
+        const changes = cells.map(({ row_id: rowId, field }) => ({ rowId, field, before: before[String(rowId)]?.[field] ?? null, after: color }));
+        setActionError(null);
+        setData(d => ({ ...d, fills: applyFills(d.fills, cells, color) }));
+        setFills(token, source, cells.map(({ row_id: rowId, field }) => ({ row_id: rowId, field, color })))
+            .then(() => remember({ kind: "fills", label: color ? "заливка" : "снятие заливки", changes }))
+            .catch(e => {
+                setData(d => ({ ...d, fills: before }));
+                setActionError(e.message);
+            });
+    }, [token, source, data.fills, remember]);
 
     // Таблица или сводка. Пока была сводка, события строки не обновляли — при возврате перечитываем страницу.
     const switchMode = next => {
@@ -264,11 +361,13 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         if (next === MODES.table) setReloadKey(n => n + 1);
     };
     // Выгрузка текущей таблицы: те же колонки, фильтры и сортировка, что на экране
-    const exportTable = async () => {
+    const exportTable = async (format = "csv") => {
         setExporting(true);
         setActionError(null);
         try {
-            await downloadFile({ path: exportPath(source, { keys, filters, sort }), token, fallbackName: exportFallbackName(source) });
+            await downloadFile({
+                path: exportPath(source, { keys, filters, sort, search: searchQuery, format }), token, fallbackName: exportFallbackName(source, false, format),
+            });
         } catch (e) {
             setActionError(e.message);
         } finally {
@@ -278,7 +377,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
 
     // Вставка диапазона из Excel и массовые правки (этап 10): очистка и заполнение вниз идут тем же путём, что вставка.
     // Одна ячейка в одну — обычная правка; остальное — окно подтверждения, сервер проверяет всё и пишет одной транзакцией.
-    const startBulk = (rect, matrix) => {
+    const startBulk = (rect, matrix, bulkLabel = "вставка") => {
         setPasteNotice(null);
         setActionError(null);
         if (Object.keys(pending).length) {
@@ -294,6 +393,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             setPasteNotice(plan.readOnly.length ? `Колонки только для чтения: ${plan.readOnly.join(", ")}.` : "Значения уже такие же: менять нечего.");
             return;
         }
+        pasteEntryRef.current = pasteEntry(plan, data.items, bulkLabel);
         setPastePlan(plan);
     };
     const clearPasteMarks = () => {
@@ -307,11 +407,13 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         pasteMarksRef.current = Object.keys(marks);
         if (errors.length) setCellErrors(e => ({ ...e, ...marks }));
     };
-    const closePaste = () => { clearPasteMarks(); setPastePlan(null); };
+    const closePaste = () => { clearPasteMarks(); pasteEntryRef.current = null; setPastePlan(null); };
     const pasteDone = result => {
         const plan = pastePlan;
         clearPasteMarks();
         setPastePlan(null);
+        if (pasteEntryRef.current) remember(pasteEntryRef.current);
+        pasteEntryRef.current = null;
         setPasteNotice(pasteSummary(plan, result));
         setReloadKey(n => n + 1); // свежие значения и версии строк
     };
@@ -321,7 +423,8 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         setRowBusy(true);
         setActionError(null);
         try {
-            await addUserRow(token, tableId);
+            const created = await addUserRow(token, tableId);
+            if (created?.id) remember({ kind: "rows", op: "add", label: "добавление строки", rowIds: [created.id] });
             setFilters([]); // пустая строка не подошла бы под условия и осталась бы невидимой
             setPage(lastPageAfterAdd(data.total, PAGE_SIZE));
             setReloadKey(n => n + 1);
@@ -336,6 +439,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         setActionError(null);
         try {
             await deleteUserRow(token, tableId, row._id);
+            remember({ kind: "rows", op: "delete", label: "удаление строки", rowIds: [row._id] });
             setReloadKey(n => n + 1);
         } catch (e) {
             setActionError(e.message);
@@ -346,8 +450,61 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     if (!meta) return <div className="tbl-status">Загрузка…</div>;
 
     const columns = columnsByKeys(meta, keys);
+
+    // Отмена и повтор: правки и вставка уходят на сервер той же атомарной вставкой (с проверкой версий строк),
+    // заливка — тем же запросом заливки. Не получилось (строку изменили или удалили) — запись остаётся, причина видна.
+    const applyHistory = async direction => {
+        const entry = peek(historyRef.current, direction);
+        if (!entry || historyBusy) return;
+        if (Object.keys(pendingRef.current).length) {
+            setPasteNotice("Дождитесь сохранения предыдущих правок и повторите.");
+            return;
+        }
+        setHistoryBusy(true);
+        setActionError(null);
+        setPasteNotice(null);
+        try {
+            if (entry.kind === "rows") {
+                // Строки удаляются мягко, поэтому «вернуть» возвращает ту же строку с теми же значениями и номером
+                const act = rowsAction(entry, direction) === "delete" ? deleteUserRow : restoreUserRow;
+                for (const rowId of entry.rowIds) await act(token, tableId, rowId);
+                versionsRef.current.clear();
+                setReloadKey(n => n + 1);
+                setTotalsKey(n => n + 1);
+                setReportKey(n => n + 1);
+            } else if (entry.kind === "fills") {
+                const before = data.fills ?? {};
+                setData(d => ({ ...d, fills: fillsAfter(d.fills, entry, direction) }));
+                try {
+                    await setFills(token, source, fillsPayload(entry, direction));
+                } catch (e) {
+                    setData(d => ({ ...d, fills: before }));
+                    throw e;
+                }
+            } else {
+                const versionOf = rowId => versionsRef.current.get(rowId) ?? itemsRef.current.find(r => r._id === rowId)?._version ?? null;
+                const result = await pasteCells(token, source, { rows: cellsPayload(entry, direction, versionOf), dryRun: false });
+                if (!result.applied) {
+                    const first = result.errors?.[0];
+                    setActionError(`${direction === "undo" ? "Отменить" : "Повторить"} не удалось: ${first ? describeError(first, columns) : "значения не подошли"}. Данные могли измениться.`);
+                    return;
+                }
+                versionsRef.current.clear();
+                await refreshRows({ force: true });
+                setTotalsKey(n => n + 1);
+                setReportKey(n => n + 1);
+            }
+            changeHistory(h => commit(h, direction));
+        } catch (e) {
+            setActionError(e.message);
+        } finally {
+            setHistoryBusy(false);
+        }
+    };
     const changeKeys = next => { setKeys(next); saveColumnPrefs(source, next); };
     const resetView = () => {
+        setSearch("");
+        setSearchQuery("");
         saveColumnPrefs(source, null);
         setKeys(visibleColumnKeys(meta, null));
         setFilters([]);
@@ -417,7 +574,27 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const addFilter = f => { setFilters(list => [...list, f]); setPage(1); };
     const removeFilter = i => { setFilters(list => list.filter((_, j) => j !== i)); setPage(1); };
     const clearFilters = () => { setFilters([]); setPage(1); };
-    const changeSort = key => { setSort(s => nextSort(s, key)); setPage(1); };
+    const changeSort = (key, { multi = false } = {}) => { setSort(s => (multi ? nextSortMulti(s, key) : nextSort(s, key))); setPage(1); };
+    // Меню заголовка: сортировка сразу в нужную сторону (или сброс), скрытие колонки, итог для колонки
+    const setSortFor = (key, direction, { add = false, remove = false } = {}) => {
+        setSort(s => (remove ? removeSortKey(s, key) : direction ? setSortKey(s, key, direction, { add }) : []));
+        setPage(1);
+    };
+    const moveColumnBy = (key, delta) => changeKeys(moveColumn(keys, key, delta));
+    const reorderColumns = (from, to) => changeKeys(reorderColumn(keys, from, to));
+    const filterColumn = key => setFilterRequest(r => ({ key, n: (r?.n ?? 0) + 1 })); // форма фильтра получает колонку
+    const hideColumn = key => { if (keys.length > 1) changeKeys(toggleColumn(keys, key)); };
+    const setColumnAggregate = (key, fn) => {
+        const next = withColumnAggregate(columnAggs, key, fn, layout.aggregate);
+        setColumnAggs(next);
+        saveColumnAggregates(source, next);
+    };
+    // «Итоги для всех» задаёт общую функцию и убирает отдельные настройки колонок
+    const setAllAggregates = fn => {
+        updateLayout(l => ({ ...l, aggregate: fn }));
+        setColumnAggs({});
+        saveColumnAggregates(source, {});
+    };
     const errorMessages = Object.values(cellErrors);
 
     return (
@@ -433,7 +610,13 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 </div>
             )}
             <div className="tbl-toolbar">
-                <FilterBar columns={meta.columns} filters={filters} onAdd={addFilter} onRemove={removeFilter} onClear={clearFilters} />
+                {mode === MODES.table && (
+                    <input
+                        type="search" className="form-input tbl-search" placeholder="Поиск по таблице" aria-label="Поиск по таблице"
+                        maxLength={100} value={search} onChange={e => setSearch(e.target.value)}
+                    />
+                )}
+                <FilterBar columns={meta.columns} filters={filters} onAdd={addFilter} onRemove={removeFilter} onClear={clearFilters} focusRequest={filterRequest} />
                 {canManage && fieldsEntity && (
                     <div className="tbl-actions">
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("fields")}>Свои поля</button>
@@ -452,9 +635,46 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                         <button type="button" className={`btn btn-sm ${mode === MODES.report ? "btn-primary" : "btn-ghost"}`} aria-pressed={mode === MODES.report} onClick={() => switchMode(MODES.report)}>Сводка</button>
                     </div>
                     {mode === MODES.table && canExport({ source, canManage }) && (
-                        <button type="button" className="btn btn-ghost btn-sm" disabled={exporting} onClick={exportTable}>{exporting ? "Готовлю…" : "Выгрузить CSV"}</button>
+                        <>
+                            <button type="button" className="btn btn-ghost btn-sm" disabled={exporting} onClick={() => exportTable("csv")}>{exporting ? "Готовлю…" : "Выгрузить CSV"}</button>
+                            <button type="button" className="btn btn-ghost btn-sm" disabled={exporting} onClick={() => exportTable("xlsx")} title="Книга Excel: числа и даты — настоящие числа и даты">Выгрузить XLSX</button>
+                        </>
                     )}
                 </div>
+                {mode === MODES.table && (
+                    <div className="tbl-actions" role="group" aria-label="Оформление таблицы">
+                        <button
+                            type="button" className="btn btn-ghost btn-sm" disabled={!canUndo(history) || historyBusy} onClick={() => applyHistory("undo")}
+                            title={canUndo(history) ? `Отменить: ${describeEntry(peek(history, "undo"))} (Ctrl+Z)` : "Нечего отменять"}
+                        >↶ Отменить</button>
+                        <button
+                            type="button" className="btn btn-ghost btn-sm" disabled={!canRedo(history) || historyBusy} onClick={() => applyHistory("redo")}
+                            title={canRedo(history) ? `Повторить: ${describeEntry(peek(history, "redo"))} (Ctrl+Y)` : "Нечего повторять"}
+                        >↷ Повторить</button>
+                        <button
+                            type="button" className={`btn btn-sm ${layout.freeze ? "btn-primary" : "btn-ghost"}`} aria-pressed={layout.freeze}
+                            title="Первая колонка остаётся на месте при прокрутке вправо"
+                            onClick={() => updateLayout(l => ({ ...l, freeze: !l.freeze }))}
+                        >Закрепить 1-ю колонку</button>
+                        <button type="button" className={`btn btn-sm ${rules.length ? "btn-primary" : "btn-ghost"}`} onClick={() => setShowRules(true)}
+                            title="Автоматическая заливка ячеек по значению">
+                            Условное форматирование{rules.length ? ` (${rules.length})` : ""}
+                        </button>
+                        {Object.keys(layout.widths).length > 0 && (
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => updateLayout(l => ({ ...l, widths: emptyLayout().widths }))}>
+                                Сбросить ширину
+                            </button>
+                        )}
+                        {totals && (
+                            <label className="tbl-aggregate" title="Одна функция итога для всех числовых колонок; у отдельной колонки её можно изменить в итоговой строке">
+                                Итоги для всех:{" "}
+                                <select value={layout.aggregate} onChange={e => setAllAggregates(e.target.value)}>
+                                    {AGGREGATES.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+                                </select>
+                            </label>
+                        )}
+                    </div>
+                )}
                 {mode === MODES.table && (
                     <ColumnPicker
                         allColumns={meta.columns} keys={keys} onToggle={k => changeKeys(toggleColumn(keys, k))}
@@ -494,7 +714,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             {mode === MODES.table && (data.items.length === 0 && !loading && !error ? (
                 <div className="empty-state">
                     <div className="empty-icon">📋</div>
-                    <p>{filters.length ? "По этим условиям строк нет." : "В таблице пока нет строк."}</p>
+                    <p>{filters.length || searchQuery ? "По этим условиям строк нет." : "В таблице пока нет строк."}</p>
                 </div>
             ) : (
                 <DataGrid
@@ -502,8 +722,14 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     editable={editable} onEdit={handleEdit} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
                     onEditingChange={handleEditingChange} onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
                     onPasteText={(rect, text) => startBulk(rect, parseClipboard(text))}
-                    onClearRange={rect => startBulk(rect, clearMatrix(rect))}
-                    onFillDown={rect => startBulk(rect, fillDownMatrix({ columns, items: data.items, rect }))}
+                    onClearRange={rect => startBulk(rect, clearMatrix(rect), "очистка диапазона")}
+                    onFillDown={rect => startBulk(rect, fillDownMatrix({ columns, items: data.items, rect }), "заполнение вниз")}
+                    onUndo={() => applyHistory("undo")} onRedo={() => applyHistory("redo")} rules={rules}
+                    layout={layout} onResizeColumn={resizeColumn} onResetWidth={resetWidth}
+                    totals={totals} aggregate={layout.aggregate} columnAggs={columnAggs} onSetColumnAggregate={setColumnAggregate}
+                    onSetSort={setSortFor} onHideColumn={hideColumn} onMoveColumn={moveColumnBy} onReorderColumns={reorderColumns} onFilterColumn={filterColumn} onShowHistory={(rowId, key) => setHistoryCell({ rowId, key })} onToggleFreeze={() => updateLayout(l => ({ ...l, freeze: !l.freeze }))}
+                    fills={data.fills ?? {}}
+                    canFill={isUserTable ? canEditRows : canManage} onFill={paintCells}
                 />
             ))}
 
@@ -514,6 +740,18 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 </div>
             )}
 
+            {historyCell && columns.some(c => c.key === historyCell.key) && (
+                <CellHistoryModal
+                    token={token} source={source} rowId={historyCell.rowId} column={columns.find(c => c.key === historyCell.key)}
+                    onClose={() => setHistoryCell(null)}
+                />
+            )}
+            {showRules && (
+                <RulesModal
+                    columns={meta.columns} rules={rules} onClose={() => setShowRules(false)}
+                    onChange={next => { setRules(next); saveRules(source, next); }}
+                />
+            )}
             {pastePlan && (
                 <PasteDialog
                     token={token} source={source} plan={pastePlan} columns={columns}

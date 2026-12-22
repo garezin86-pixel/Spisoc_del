@@ -30,7 +30,9 @@ from src.admin.views.user_admin import UserAdmin
 from src.admin.views.webhook_admin import WebhookAdmin
 from src.admin.views.workspace_admin import WorkspaceAdmin
 from src.core.config import ADMIN_SECRET_KEY
-from src.db import get_session_maker
+
+# Платформенный путь (все компании, нет пользовательского контекста): сессии помечены platform, strict их пропускает.
+from src.db import get_platform_session_maker as get_session_maker
 
 
 def setup_admin(app, engine):

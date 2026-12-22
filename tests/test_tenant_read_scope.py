@@ -133,8 +133,19 @@ async def test_autofill_and_scope_work_together(two_workspaces):
 # --- TENANT_SCOPE_MODE: fail-closed для сессий без workspace-контекста -------------------
 
 
-async def test_default_mode_logs_but_does_not_block(two_workspaces, monkeypatch, caplog):
+async def test_default_mode_is_strict(two_workspaces, monkeypatch):
     monkeypatch.delenv("TENANT_SCOPE_MODE", raising=False)
+    from src.db import tenant_scope
+
+    assert tenant_scope.scope_mode() == "strict"
+    maker, _ = two_workspaces
+    async with maker() as s:
+        with pytest.raises(WorkspaceScopeError):
+            await s.execute(select(UserModel))
+
+
+async def test_log_mode_logs_but_does_not_block(two_workspaces, monkeypatch, caplog):
+    monkeypatch.setenv("TENANT_SCOPE_MODE", "log")
     from src.db import tenant_scope
 
     tenant_scope._reported_sites.clear()
@@ -207,11 +218,13 @@ async def test_strict_does_not_touch_non_tenant_tables(two_workspaces, monkeypat
         assert (await s.execute(select(WorkspaceModel))).scalars().all()
 
 
-async def test_unknown_mode_falls_back_to_log(two_workspaces, monkeypatch):
+async def test_unknown_mode_falls_back_to_strict(two_workspaces, monkeypatch):
+    """Опечатка в настройке не должна выключать защиту: неизвестное значение = режим по умолчанию (strict)."""
     monkeypatch.setenv("TENANT_SCOPE_MODE", "bogus")
     maker, _ = two_workspaces
     async with maker() as s:
-        await s.execute(select(UserModel))  # не падает
+        with pytest.raises(WorkspaceScopeError):
+            await s.execute(select(UserModel))
 
 
 # --- место вызова в логе -------------------------------------------------------------------

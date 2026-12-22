@@ -62,12 +62,13 @@ class CacheManager:
         "0" — кэш неактивен (тесты, нет Redis) или счётчика ещё нет; None — Redis недоступен, и вызывающий
         обязан не пользоваться кэшем для этого запроса.
         """
-        if not self.active:
+        redis = self.redis
+        if not self.active or redis is None:
             return "0"
         try:
             # Версия и пометка обхода — одним запросом: лишнего обращения к Redis на каждый запрос не прибавляется.
             raw, bypass = await asyncio.wait_for(
-                self.redis.mget(f"{VERSION_KEY_PREFIX}:{namespace}", f"{BYPASS_KEY_PREFIX}:{namespace}"),
+                redis.mget(f"{VERSION_KEY_PREFIX}:{namespace}", f"{BYPASS_KEY_PREFIX}:{namespace}"),
                 REDIS_OP_TIMEOUT,
             )
         except Exception as e:
@@ -81,13 +82,14 @@ class CacheManager:
 
     async def invalidate_namespace(self, namespace: str) -> bool:
         """Поднимает версию namespace. True — успешно (или кэш неактивен), False — инвалидация не удалась."""
-        if not self.active:
+        redis = self.redis
+        if not self.active or redis is None:
             return True
         key = f"{VERSION_KEY_PREFIX}:{namespace}"
         last_error: Exception | None = None
         for attempt in range(INCR_ATTEMPTS):
             try:
-                new_version = await asyncio.wait_for(self.redis.incr(key), REDIS_OP_TIMEOUT)
+                new_version = await asyncio.wait_for(redis.incr(key), REDIS_OP_TIMEOUT)
                 await event_logger.ainfo("cache_invalidated", namespace=namespace, version=new_version)
                 return True
             except Exception as e:
@@ -100,7 +102,7 @@ class CacheManager:
         # воркеров тоже не работает, и они сами обходят кэш (get_version вернёт None).
         try:
             await asyncio.wait_for(
-                self.redis.set(f"{BYPASS_KEY_PREFIX}:{namespace}", "1", ex=int(BYPASS_SECONDS)), REDIS_OP_TIMEOUT
+                redis.set(f"{BYPASS_KEY_PREFIX}:{namespace}", "1", ex=int(BYPASS_SECONDS)), REDIS_OP_TIMEOUT
             )
         except Exception:
             pass

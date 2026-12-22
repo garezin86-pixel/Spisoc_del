@@ -5,7 +5,9 @@ from src.bot.keyboards.main import (
     task_edit_keyboard,
     task_edit_manager_keyboard,
 )
-from src.db import get_session_maker
+
+# Платформенный путь (все компании, нет пользовательского контекста): сессии помечены platform, strict их пропускает.
+from src.db import get_platform_session_maker as get_session_maker
 from src.models.user import UserModel
 from src.repositories.users_repository import UserRepository
 

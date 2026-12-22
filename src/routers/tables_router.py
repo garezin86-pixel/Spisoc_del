@@ -7,6 +7,7 @@
 """
 
 import json
+from typing import Literal
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -24,8 +25,11 @@ from src.repositories.user_custom_table_repository import UserCustomTableReposit
 from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
 from src.repositories.users_repository import UserRepository
 from src.schemas.tables import (
+    CellHistory,
     CellUpdate,
     CellUpdateResult,
+    FillRequest,
+    FillResult,
     PasteRequest,
     PasteResult,
     SourceSchema,
@@ -34,13 +38,24 @@ from src.schemas.tables import (
     TableReportSchema,
     TableRowsSchema,
     TableSort,
+    TableTotalsSchema,
 )
 from src.services.client_service import ClientService
-from src.services.crm_export_service import csv_response, report_csv, require_table_export, table_csv
+from src.services.crm_export_service import (
+    csv_response,
+    report_csv,
+    report_xlsx,
+    require_table_export,
+    table_csv,
+    table_xlsx,
+    xlsx_response,
+)
 from src.services.custom_field_service import CustomFieldService
 from src.services.deal_item_service import DealItemService
 from src.services.deal_service import DealService
 from src.services.table_cell_service import TableCellService
+from src.services.table_fill_service import TableFillService
+from src.services.table_history_service import TableHistoryService
 from src.services.table_query_service import TableQueryService
 from src.services.user_custom_table_row_service import UserCustomTableRowService
 from src.services.user_custom_table_service import UserCustomTableService
@@ -54,6 +69,24 @@ _SORTS = TypeAdapter(list[TableSort])
 
 def get_table_service(session: SessionDep) -> TableQueryService:
     return TableQueryService(TableRepository(session))
+
+
+def get_history_service(session: SessionDep) -> TableHistoryService:
+    user_repo = UserRepository(session)
+    table_service = UserCustomTableService(UserCustomTableRepository(session), user_repo)
+    row_service = UserCustomTableRowService(
+        UserCustomTableRowRepository(session),
+        table_service,
+        ClientRepository(session),
+        DealRepository(session),
+        user_repo,
+    )
+    return TableHistoryService(session, TableQueryService(TableRepository(session)), row_service)
+
+
+def get_fill_service(session: SessionDep) -> TableFillService:
+    repo = TableRepository(session)
+    return TableFillService(repo, TableQueryService(repo))
 
 
 def get_cell_service(session: SessionDep) -> TableCellService:
@@ -135,6 +168,7 @@ async def table_rows(
     columns: str | None = Query(None, max_length=1000, description="Колонки через запятую"),
     filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
     sort: str | None = Query(None, max_length=1000, description="JSON-список ключей сортировки"),
+    search: str | None = Query(None, max_length=100, description="Поиск подстроки в текстовых колонках"),
     page: int = Query(1, ge=1),
     size: int = Query(50, ge=1, le=200),
     service: TableQueryService = Depends(get_table_service),
@@ -149,7 +183,35 @@ async def table_rows(
         _parse_json_list(sort, _SORTS, "sort"),
         page,
         size,
+        search,
     )
+
+
+@router.get(
+    "/{source}/totals",
+    response_model=TableTotalsSchema,
+    summary="Итоги числовых колонок",
+    description=(
+        "Количество, сумма, среднее, минимум и максимум числовых колонок из `columns` по **всем** строкам, "
+        "подходящим под `filters` и `search` (не только по странице). Идентификаторы не считаются. Деньги разных "
+        "валют не складываются: колонка суммы источника (`measure` из `/meta`) идёт отдельно по каждой валюте в "
+        "`currencies`, остальные числовые колонки — в `columns`."
+    ),
+    responses={
+        404: {"description": "Источник не найден"},
+        422: {"description": "Неверная колонка, операция или значение"},
+    },
+)
+async def table_totals(
+    source: str,
+    columns: str | None = Query(None, max_length=1000, description="Колонки через запятую"),
+    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    search: str | None = Query(None, max_length=100, description="Поиск подстроки в текстовых колонках"),
+    service: TableQueryService = Depends(get_table_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    keys = [c.strip() for c in columns.split(",") if c.strip()] if columns else None
+    return await service.totals(source, current_user, keys, _parse_json_list(filters, _FILTERS, "filters"), search)
 
 
 @router.get(
@@ -180,10 +242,12 @@ async def table_report(
 
 @router.get(
     "/{source}/export",
-    summary="Выгрузка таблицы в CSV",
+    summary="Выгрузка таблицы в CSV или XLSX",
     description=(
-        "Все строки по условиям, как на экране: `columns`, `filters` и `sort` — как у `/rows`. CSV в формате Excel с "
-        "русской локалью (UTF-8 с BOM, разделитель «;»), ячейки защищены от формул. Таблицы CRM выгружают admin и "
+        "Все строки по условиям, как на экране: `columns`, `filters`, `sort` и `search` — как у `/rows`. "
+        "`format=csv` (по умолчанию): формат Excel с русской локалью (UTF-8 с BOM, разделитель «;»), ячейки "
+        "защищены от формул. `format=xlsx`: книга Excel, числа и даты — настоящие числа и даты, текст всегда "
+        "строкой (формулой не станет), шапка закреплена, включён автофильтр. Таблицы CRM выгружают admin и "
         "manager, самостоятельные таблицы — те, кто их видит. Больше 50000 строк — 409: сузьте условия."
     ),
     responses={
@@ -198,6 +262,8 @@ async def table_export(
     columns: str | None = Query(None, max_length=1000, description="Колонки через запятую"),
     filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
     sort: str | None = Query(None, max_length=1000, description="JSON-список ключей сортировки"),
+    search: str | None = Query(None, max_length=100, description="Поиск подстроки в текстовых колонках"),
+    format: Literal["csv", "xlsx"] = Query("csv", description="Формат файла"),
     service: TableQueryService = Depends(get_table_service),
     current_user: UserModel = Depends(get_current_user),
 ):
@@ -209,17 +275,20 @@ async def table_export(
         keys,
         _parse_json_list(filters, _FILTERS, "filters"),
         _parse_json_list(sort, _SORTS, "sort"),
+        search,
     )
-    await logger.ainfo("table_exported", source=source, rows=len(items), user_id=current_user.id)
+    await logger.ainfo("table_exported", source=source, rows=len(items), format=format, user_id=current_user.id)
+    if format == "xlsx":
+        return xlsx_response(table_xlsx(definition, selected, items), f"table_{source}")
     return csv_response(table_csv(definition, selected, items), f"table_{source}")
 
 
 @router.get(
     "/{source}/report/export",
-    summary="Выгрузка сводки в CSV",
+    summary="Выгрузка сводки в CSV или XLSX",
     description=(
-        "Сводка `/report` в CSV: группа, количество и отдельная колонка суммы на каждую валюту, последняя строка — "
-        "итог. Права и формат — как у выгрузки таблицы."
+        "Сводка `/report` в CSV или XLSX (`format`): группа, количество и отдельная колонка суммы на каждую валюту, "
+        "последняя строка — итог. В XLSX суммы — числа. Права — как у выгрузки таблицы."
     ),
     responses={
         403: {"description": "Таблицы CRM выгружают только admin и manager"},
@@ -231,12 +300,15 @@ async def table_report_export(
     source: str,
     group_by: str = Query(..., min_length=1, max_length=64, description="Ключ колонки группировки"),
     filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    format: Literal["csv", "xlsx"] = Query("csv", description="Формат файла"),
     service: TableQueryService = Depends(get_table_service),
     current_user: UserModel = Depends(get_current_user),
 ):
     require_table_export(current_user, source)
     report = await service.report(source, current_user, group_by, _parse_json_list(filters, _FILTERS, "filters"))
     await logger.ainfo("table_report_exported", source=source, groups=report.total_groups, user_id=current_user.id)
+    if format == "xlsx":
+        return xlsx_response(report_xlsx(report), f"report_{source}")
     return csv_response(report_csv(report), f"report_{source}")
 
 
@@ -298,3 +370,57 @@ async def paste_cells(
     current_user: UserModel = Depends(get_current_user),
 ):
     return await service.paste(source, data, current_user)
+
+
+@router.get(
+    "/{source}/{row_id}/history",
+    response_model=CellHistory,
+    summary="История изменений ячейки",
+    description=(
+        "Кто, когда и как менял ячейку: `field` — ключ колонки, записи от новых к старым (до `limit`, не больше 200). "
+        "Есть у ячеек самостоятельных таблиц, своих полей клиентов и сделок и простых полей клиентов, сделок и "
+        "позиций; у вычисляемых колонок (формула, имя ответственного, стадия по названию) `supported=false` "
+        "с причиной. "
+        "Историю своей таблицы видят те, кто видит таблицу; историю таблиц CRM — admin и manager."
+    ),
+    responses={
+        403: {"description": "История таблиц CRM доступна только admin и manager"},
+        404: {"description": "Источник, таблица или строка не найдены"},
+        422: {"description": "Неизвестная колонка"},
+    },
+)
+async def cell_history(
+    source: str,
+    row_id: int,
+    field: str = Query(..., min_length=1, max_length=64, description="Ключ колонки"),
+    limit: int = Query(50, ge=1, le=200, description="Сколько последних изменений вернуть"),
+    service: TableHistoryService = Depends(get_history_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await service.cell_history(source, row_id, field, current_user, limit)
+
+
+@router.put(
+    "/{source}/fills",
+    response_model=FillResult,
+    summary="Залить ячейки цветом",
+    description=(
+        "Ставит или снимает заливку у ячеек (`cells`: `row_id`, `field` — ключ колонки, `color` — yellow, green, "
+        "blue, red, orange, purple, gray; `null` снимает заливку), до 5000 ячеек за запрос, одной транзакцией. "
+        "Заливка видна всем, кто видит таблицу, и приходит в ответе `/rows` полем `fills`. Ставят её те, кто вправе "
+        "править строки: в таблицах CRM — admin и manager, в самостоятельных — владелец, admin, manager и участники "
+        "с правом правки."
+    ),
+    responses={
+        403: {"description": "Нет права менять заливку этой таблицы"},
+        404: {"description": "Источник или строка не найдены"},
+        422: {"description": "Неизвестная колонка, цвет вне списка или ячейка указана дважды"},
+    },
+)
+async def set_fills(
+    source: str,
+    data: FillRequest,
+    service: TableFillService = Depends(get_fill_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await service.set_fills(source, data, current_user)

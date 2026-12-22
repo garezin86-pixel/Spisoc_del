@@ -1443,7 +1443,7 @@ function App() {
                     {/* ── GROUPS TAB ── */}
                     {tab === "groups" && (
                         <div>
-                            <GroupsTab token={token} currentRole={currentRole} />
+                            <GroupsTab token={token} currentRole={currentRole} onGroupsChanged={loadGroups} />
                         </div>
                     )}
                     {/* ── TEAM TAB ── */}

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from src.core.dependencies import decode_access_token
 from src.core.ws_manager import ws_manager
 from src.db import get_session_maker
+from src.db.tenant_scope import platform_context
 from src.db.unit_of_work import UnitOfWork
 
 logger = logging.getLogger(__name__)
@@ -50,18 +51,19 @@ async def websocket_endpoint(
         return
 
     # Проверяем что пользователь существует
-    async with UnitOfWork(get_session_maker()) as uow:
-        user = await uow.users.get_by_id(user_id)
-        if not user:
-            await websocket.close(code=4001, reason="User not found")
-            return
-        if not user.is_active or not user.workspace_is_active:
-            # HTTP-запросы заблокированного пользователя (или отключённой компании)
-            # уже отклоняются (get_current_user) — realtime-события не должны
-            # оставаться исключением.
-            await websocket.close(code=4001, reason="Account disabled")
-            return
-        workspace_id = user.workspace_id
+    with platform_context():  # пользователь ещё не известен: workspace берётся из него самого
+        async with UnitOfWork(get_session_maker()) as uow:
+            user = await uow.users.get_by_id(user_id)
+            if not user:
+                await websocket.close(code=4001, reason="User not found")
+                return
+            if not user.is_active or not user.workspace_is_active:
+                # HTTP-запросы заблокированного пользователя (или отключённой компании)
+                # уже отклоняются (get_current_user) — realtime-события не должны
+                # оставаться исключением.
+                await websocket.close(code=4001, reason="Account disabled")
+                return
+            workspace_id = user.workspace_id
 
     await ws_manager.connect(websocket, user_id, workspace_id)
 

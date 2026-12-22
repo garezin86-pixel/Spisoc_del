@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     addableUsers, columnsPayload, draftsFromFile, fileSpecsPayload, initialMapping, lastPageAfterAdd, mappingPayload,
     membersPayload, moveColumnRequests, newColumnDraft, optionsText, parseOptions, reportCount, tableActions,
-    usedFileColumn, validateColumns, validateFileSpecs, validateImportFile, validateMapping, validateTableName,
+    usedFileColumn, validateColumns, validateFileSpecs, validateImportFile, validateMapping, validateTableName, COLUMN_TYPES, COLUMN_TYPES_WITH_FORMULA, FILE_COLUMN_TYPES, insertColumnRef, referencableColumns, typeLabel,
 } from "./userTables";
 
 const draft = (name, data_type = "text", extra = {}) => newColumnDraft({ name, data_type, ...extra });
@@ -164,5 +164,40 @@ describe("строки и порядок колонок", () => {
         const order = [...gapped].map(c => ({ ...c, position: requests.find(r => r.id === c.id)?.position ?? c.position }))
             .sort((a, b) => a.position - b.position).map(c => c.id);
         expect(order).toEqual([1, 3, 2]);
+    });
+});
+
+describe("колонка-формула", () => {
+    const formulaDraft = (extra = {}) => newColumnDraft({ name: "Сумма", data_type: "formula", formula: "{Цена} * {Количество}", ...extra });
+
+    it("формула не входит в обычный выбор типов (создание таблицы, поля, импорт), но есть в настройках таблицы", () => {
+        expect(COLUMN_TYPES.some(t => t.value === "formula")).toBe(false);
+        expect(FILE_COLUMN_TYPES.some(t => t.value === "formula")).toBe(false);
+        expect(COLUMN_TYPES_WITH_FORMULA.at(-1).value).toBe("formula");
+        expect(typeLabel("formula")).toBe("Формула (вычисляется)");
+    });
+    it("проверка формы: у формулы должно быть выражение не длиннее 500 символов", () => {
+        expect(validateColumns([formulaDraft()])).toBeNull();
+        expect(validateColumns([formulaDraft({ formula: "   " })])).toMatch(/нет выражения/);
+        expect(validateColumns([formulaDraft({ formula: "1".repeat(501) })])).toMatch(/длиннее 500/);
+    });
+    it("в запрос уходит формула без лишних пробелов и только у формул", () => {
+        const [column, plain] = columnsPayload([formulaDraft({ formula: "  {Цена} * 2 " }), newColumnDraft({ name: "Название" })]);
+        expect(column).toEqual({ name: "Сумма", data_type: "formula", formula: "{Цена} * 2" });
+        expect(plain).toEqual({ name: "Название", data_type: "text" });
+    });
+    it("вставка колонки в формулу ставит пробел только когда он нужен", () => {
+        expect(insertColumnRef("", "Цена")).toBe("{Цена}");
+        expect(insertColumnRef("{Цена} *", "Количество")).toBe("{Цена} * {Количество}");
+        expect(insertColumnRef("{Цена} * ", "Количество")).toBe("{Цена} * {Количество}");
+        expect(insertColumnRef("(", "Цена")).toBe("({Цена}");
+        expect(insertColumnRef("{Цена}", "Скидка")).toBe("{Цена} {Скидка}");
+    });
+    it("в подсказках только числовые колонки без скобок в названии", () => {
+        const names = referencableColumns([
+            { name: "Цена", data_type: "number" }, { name: "Товар", data_type: "text" }, { name: "Итого", data_type: "formula" },
+            { name: "Вес {кг}", data_type: "number" },
+        ]).map(c => c.name);
+        expect(names).toEqual(["Цена"]);
     });
 });

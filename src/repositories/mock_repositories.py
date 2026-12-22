@@ -195,9 +195,9 @@ class MockTaskRepository(AbstractTaskRepository):
         done = sum(1 for t in author_tasks if t.status and t.status.value == "done")
         return _CreatedStats(total=len(author_tasks), done=done)
 
-    async def get_last_appointed_tasks(self, pk: int) -> list[SpisokModel]:
+    async def get_last_appointed_tasks(self, pk: int, limit: int = 10) -> list[SpisokModel]:
         user_tasks = [t for t in self._tasks if t.user_id == pk]
-        return sorted(user_tasks, key=lambda t: getattr(t, "created_at", 0), reverse=True)[:10]
+        return sorted(user_tasks, key=lambda t: getattr(t, "created_at", 0), reverse=True)[:limit]
 
     async def add_comment(self, task_id: int, user_id: int, content: str) -> CommentModel:
         comment = CommentModel(

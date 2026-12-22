@@ -24,10 +24,18 @@ export const COLUMN_TYPES = [
     { value: "user", label: "Пользователь (связь)" },
 ];
 
+/**
+ * Вычисляемая колонка: значение считается по формуле из числовых колонок строки. Добавляется только в уже созданную
+ * таблицу (формула ссылается на колонки по названиям, а при создании их ещё нет) и не заполняется из файла.
+ */
+export const FORMULA_TYPE = { value: "formula", label: "Формула (вычисляется)" };
+export const COLUMN_TYPES_WITH_FORMULA = [...COLUMN_TYPES, FORMULA_TYPE];
+export const MAX_FORMULA_LENGTH = 500; // как на сервере
+
 /** Типы, которые можно получить из файла (связи из файла не заполняются). */
 export const FILE_COLUMN_TYPES = COLUMN_TYPES.filter(t => !["client", "deal", "user"].includes(t.value));
 
-export const typeLabel = value => COLUMN_TYPES.find(t => t.value === value)?.label ?? value;
+export const typeLabel = value => COLUMN_TYPES_WITH_FORMULA.find(t => t.value === value)?.label ?? value;
 
 /** Значения списка из текста: по одному в строке или через запятую / точку с запятой; без пустых и повторов. */
 export function parseOptions(text) {
@@ -46,7 +54,7 @@ export function parseOptions(text) {
 export const optionsText = options => (options ?? []).join("\n");
 
 /** Черновик колонки в форме создания. */
-export const newColumnDraft = (extra = {}) => ({ name: "", data_type: "text", optionsText: "", ...extra });
+export const newColumnDraft = (extra = {}) => ({ name: "", data_type: "text", optionsText: "", formula: "", ...extra });
 
 /**
  * Проверка колонок до отправки: понятная причина вместо 422. Возвращает текст ошибки или null.
@@ -62,6 +70,11 @@ export function validateColumns(drafts) {
         if (seen.has(name.toLowerCase())) return `Колонка «${name}» повторяется`;
         seen.add(name.toLowerCase());
         if (draft.data_type === "select" && parseOptions(draft.optionsText).length === 0) return `У списка «${name}» нет значений`;
+        if (draft.data_type === "formula") {
+            const formula = String(draft.formula ?? "").trim();
+            if (!formula) return `У формулы «${name}» нет выражения`;
+            if (formula.length > MAX_FORMULA_LENGTH) return `Формула «${name}» длиннее ${MAX_FORMULA_LENGTH} символов`;
+        }
     }
     return null;
 }
@@ -71,9 +84,18 @@ export function columnsPayload(drafts) {
     return drafts.map(d => {
         const column = { name: d.name.trim(), data_type: d.data_type };
         if (d.data_type === "select") column.options = parseOptions(d.optionsText);
+        if (d.data_type === "formula") column.formula = String(d.formula ?? "").trim();
         return column;
     });
 }
+
+/** Подсказка по записи формулы: показывается под полем ввода. */
+export const FORMULA_HINT = "Названия колонок — в фигурных скобках, например {Цена} * {Количество}. Можно + − * /, скобки, ROUND({Сумма}; 2) и ABS(…). "
+    + "Пустая ячейка или деление на ноль дают пустой результат.";
+
+/** Вставка по клику: название числовой колонки в скобках; пробел добавляется, кроме начала и места сразу после «(». */
+export const insertColumnRef = (formula, name) => `${formula}${formula && !/[\s(]$/.test(formula) ? " " : ""}{${name}}`;
+export const referencableColumns = columns => (columns ?? []).filter(c => c.data_type === "number" && !/[{}]/.test(c.name));
 
 /** Название таблицы: обрезаем пробелы, пустое и слишком длинное — ошибка. */
 export function validateTableName(name) {

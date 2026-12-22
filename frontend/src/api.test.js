@@ -20,6 +20,15 @@ const json = (status, body = {}) => ({
 beforeEach(() => { store.clear(); reload.mockClear(); saveTokens("old-access", "old-refresh"); });
 afterEach(() => { vi.stubGlobal("fetch", undefined); });
 
+describe("браузерный кэш", () => {
+    it("GET списка задач и скачивание уходят с cache: no-store, чтобы после обновления страницы не показывался старый статус", async () => {
+        const fetchMock = vi.fn(async () => json(200, { items: [] }));
+        vi.stubGlobal("fetch", fetchMock);
+        await apiRequest({ path: "/tasks/filter?page=1", token: "old-access" });
+        expect(fetchMock.mock.calls[0][1].cache).toBe("no-store");
+    });
+});
+
 describe("apiRequest при протухшем токене", () => {
     it("refresh не удался: запрос отклоняется ошибкой авторизации, токены очищены, страница перезагружена", async () => {
         const fetchMock = vi.fn(async url => (String(url).endsWith("/auth/refresh") ? json(401) : json(401)));

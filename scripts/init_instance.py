@@ -30,6 +30,7 @@ import sys
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
 from src.db import get_session_maker
+from src.db.tenant_scope import platform_context
 from src.models.user import UserModel
 from src.services.deal_service import DEFAULT_STAGES
 from src.services.demo_data_service import load_demo
@@ -88,14 +89,15 @@ async def run(args: argparse.Namespace) -> int:
         company, admin, password, stages = _collect(args)
         demo = _wants_demo(args)
         demo_counts = None
-        async with get_session_maker()() as session:
-            result = await setup_instance(
-                session, company_name=company, admin_username=admin, admin_password=password, stages=stages
-            )
-            if demo:
-                admin_user = await session.get(UserModel, result.admin_id)
-                if admin_user is not None:
-                    demo_counts = await load_demo(session, admin_user)
+        with platform_context():  # установка с нуля: компании ещё нет
+            async with get_session_maker()() as session:
+                result = await setup_instance(
+                    session, company_name=company, admin_username=admin, admin_password=password, stages=stages
+                )
+                if demo:
+                    admin_user = await session.get(UserModel, result.admin_id)
+                    if admin_user is not None:
+                        demo_counts = await load_demo(session, admin_user)
     except AlreadyInitialized:
         print("Установка уже настроена: в базе есть пользователи, ничего не изменено.")
         return 0

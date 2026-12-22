@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { describeFilter, filterableColumns, makeFilter, opLabel, opNeedsValue, opsFor, parseFilterValue } from "./tableLogic";
 
 // Панель фильтров: «колонка · условие · значение» + чипы активных условий. Условия объединяются через «И».
 // Набор условий и допустимые значения берутся из /meta (ops, options), поэтому неверное условие собрать нельзя;
 // значение дополнительно проверяется (parseFilterValue) — то же проверит и сервер.
-export function FilterBar({ columns, filters, onAdd, onRemove, onClear }) {
+// `focusRequest` — { key, n } из меню колонки: подставить колонку в форму и поставить курсор в поле значения.
+export function FilterBar({ columns, filters, onAdd, onRemove, onClear, focusRequest = null }) {
     const candidates = filterableColumns(columns);
     const [field, setField] = useState(candidates[0]?.key ?? "");
     const column = candidates.find(c => c.key === field) ?? candidates[0];
@@ -13,6 +14,24 @@ export function FilterBar({ columns, filters, onAdd, onRemove, onClear }) {
     const currentOp = ops.includes(op) ? op : ops[0] ?? "";
     const [raw, setRaw] = useState("");
     const [error, setError] = useState(null);
+    const formRef = useRef(null);
+
+    useEffect(() => {
+        if (!focusRequest || !candidates.some(c => c.key === focusRequest.key)) return;
+        setField(focusRequest.key);
+        setOp("");
+        setRaw("");
+        setError(null);
+        // после перерисовки формы под новую колонку: в первое поле значения (или в выбор условия, если значение не нужно)
+        const timer = setTimeout(() => {
+            const form = formRef.current;
+            if (!form) return;
+            form.scrollIntoView?.({ block: "nearest" });
+            (form.querySelector('[aria-label="Значение"], [aria-label="Дата"], [aria-label="Значения"] input') ?? form.querySelector('[aria-label="Условие"]'))?.focus();
+        }, 0);
+        return () => clearTimeout(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [focusRequest?.n]);
 
     if (!column) return null;
 
@@ -78,7 +97,7 @@ export function FilterBar({ columns, filters, onAdd, onRemove, onClear }) {
 
     return (
         <div className="tbl-filters">
-            <form className="tbl-filter-form" onSubmit={submit}>
+            <form ref={formRef} className="tbl-filter-form" onSubmit={submit}>
                 <select className="form-input" aria-label="Колонка" value={column.key} onChange={e => changeField(e.target.value)}>
                     {candidates.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
                 </select>

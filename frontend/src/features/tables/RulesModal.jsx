@@ -1,0 +1,99 @@
+import { useState } from "react";
+import { Modal } from "../../components/Modal";
+import { MAX_RULES, describeRule, findOp, normalizeRule, opsFor } from "./conditional";
+import { FILL_PALETTE, fillClass } from "./layout";
+
+// Окно «Условное форматирование»: правила «если значение такое, закрасить ячейку». Для колонки действует первое
+// подходящее правило сверху вниз; цвет, поставленный вручную, всегда сильнее правила. Правила хранятся в браузере.
+export function RulesModal({ columns, rules, onChange, onClose }) {
+    const first = columns[0];
+    const [form, setForm] = useState({ column: first?.key ?? "", op: first ? opsFor(first.type)[0].key : "", value: "", value2: "", color: "red" });
+    const [error, setError] = useState(null);
+
+    const column = columns.find(c => c.key === form.column);
+    const op = column ? findOp(column.type, form.op) : null;
+    const set = patch => { setForm(f => ({ ...f, ...patch })); setError(null); };
+    const chooseColumn = key => {
+        const next = columns.find(c => c.key === key);
+        set({ column: key, op: opsFor(next.type)[0].key, value: "", value2: "" });
+    };
+
+    const add = e => {
+        e.preventDefault();
+        if (rules.length >= MAX_RULES) { setError(`Не больше ${MAX_RULES} правил`); return; }
+        const result = normalizeRule(form, columns);
+        if (!result.ok) { setError(result.error); return; }
+        onChange([...rules, result.rule]);
+        setForm(f => ({ ...f, value: "", value2: "" }));
+    };
+    const remove = id => onChange(rules.filter(r => r.id !== id));
+    const move = (index, delta) => {
+        const next = [...rules];
+        const target = index + delta;
+        if (target < 0 || target >= next.length) return;
+        [next[index], next[target]] = [next[target], next[index]];
+        onChange(next);
+    };
+
+    return (
+        <Modal title="Условное форматирование" onClose={onClose} width={620}>
+            <p className="tbl-modal-text">
+                Ячейки закрашиваются автоматически по значению. Для колонки действует первое подходящее правило сверху вниз.
+                Цвет, поставленный вручную, сильнее правила. Правила хранятся в этом браузере.
+            </p>
+
+            {rules.length === 0 ? (
+                <div className="tbl-hint">Правил пока нет.</div>
+            ) : (
+                <ul className="tbl-rules">
+                    {rules.map((rule, i) => (
+                        <li key={rule.id} className="tbl-rule">
+                            <span className={`tbl-swatch ${fillClass(rule.color)}`} aria-hidden="true" />
+                            <span className="tbl-rule-text">{describeRule(rule, columns)}</span>
+                            <button type="button" className="btn btn-ghost btn-sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Выше">↑</button>
+                            <button type="button" className="btn btn-ghost btn-sm" disabled={i === rules.length - 1} onClick={() => move(i, 1)} aria-label="Ниже">↓</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => remove(rule.id)} aria-label="Удалить правило">✕</button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+
+            <form onSubmit={add} className="tbl-rule-form">
+                {error && <div className="alert" role="alert">{error}</div>}
+                <div className="tbl-rule-row">
+                    <select className="form-input" aria-label="Колонка" value={form.column} onChange={e => chooseColumn(e.target.value)}>
+                        {columns.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+                    </select>
+                    <select className="form-input" aria-label="Условие" value={form.op} onChange={e => set({ op: e.target.value, value: "", value2: "" })}>
+                        {column && opsFor(column.type).map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+                    </select>
+                    {op?.input === "option" && column?.options?.length ? (
+                        <select className="form-input" aria-label="Значение" value={form.value} onChange={e => set({ value: e.target.value })}>
+                            <option value="">— выберите —</option>
+                            {column.options.map(o => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                    ) : op?.input ? (
+                        <input
+                            className="form-input" aria-label="Значение" placeholder="значение" value={form.value}
+                            type={op.input === "number" ? "number" : op.input === "date" ? "date" : "text"} step="any" maxLength={100}
+                            onChange={e => set({ value: e.target.value })}
+                        />
+                    ) : null}
+                    {op?.second && (
+                        <input className="form-input" aria-label="Второе значение" placeholder="и" type="number" step="any" value={form.value2} onChange={e => set({ value2: e.target.value })} />
+                    )}
+                </div>
+                <div className="tbl-rule-row">
+                    <span className="tbl-fillbar-label">Цвет:</span>
+                    {FILL_PALETTE.map(p => (
+                        <button
+                            key={p.key} type="button" className={`tbl-swatch ${fillClass(p.key)}${form.color === p.key ? " is-picked" : ""}`}
+                            title={p.label} aria-label={p.label} aria-pressed={form.color === p.key} onClick={() => set({ color: p.key })}
+                        />
+                    ))}
+                    <button type="submit" className="btn btn-primary btn-sm" style={{ marginLeft: "auto" }}>Добавить правило</button>
+                </div>
+            </form>
+        </Modal>
+    );
+}

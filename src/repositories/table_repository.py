@@ -5,6 +5,7 @@ from sqlalchemy import RowMapping, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.custom_field import CustomFieldModel
+from src.models.table_cell_fill import TableCellFillModel
 from src.models.user_custom_table import (
     UserCustomTableColumnModel,
     UserCustomTableMemberModel,
@@ -72,3 +73,37 @@ class TableRepository:
             )
         )
         return {row[0]: bool(row[1]) for row in result.all()}
+
+    # ── заливка ячеек ────────────────────────────────────────────────────────
+    async def get_fills(self, source: str, row_ids: Sequence[int]) -> list[TableCellFillModel]:
+        """Заливки строк страницы (изоляция по компании — tenant_scope)."""
+        if not row_ids:
+            return []
+        result = await self.session.execute(
+            select(TableCellFillModel).where(
+                TableCellFillModel.source == source, TableCellFillModel.row_id.in_(list(row_ids))
+            )
+        )
+        return list(result.scalars().all())
+
+    async def apply_fills(self, source: str, cells: Sequence[tuple[int, str, str | None]], user_id: int) -> None:
+        """Ставит или снимает заливку (color=None) и сохраняет одной транзакцией."""
+        existing = {
+            (f.row_id, f.column_key): f
+            for f in await self.get_fills(source, sorted({row_id for row_id, _, _ in cells}))
+        }
+        for row_id, column_key, color in cells:
+            current = existing.get((row_id, column_key))
+            if color is None:
+                if current is not None:
+                    await self.session.delete(current)
+            elif current is not None:
+                current.color = color
+                current.updated_by = user_id
+            else:
+                self.session.add(
+                    TableCellFillModel(
+                        source=source, row_id=row_id, column_key=column_key, color=color, updated_by=user_id
+                    )
+                )
+        await self.session.commit()

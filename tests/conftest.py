@@ -255,6 +255,10 @@ async def admin_client(engine, client):
 
 # Устанавливаем тестовый режим
 os.environ["TESTING"] = "True"
+# Тестовые хелперы (make_user, make_task...) читают данные без workspace-контекста, поэтому в общем
+# прогоне — log. Боевой режим по умолчанию — strict: он проверяется в tests/test_tenant_read_scope.py
+# и tests/test_tenant_strict_entrypoints.py.
+os.environ.setdefault("TENANT_SCOPE_MODE", "log")
 
 
 @pytest.fixture(autouse=True)

@@ -9,6 +9,12 @@ export function decodeToken(token) {
 }
 
 
+/** Токен просрочен или истечёт в ближайшие `skewSeconds` (запас на часы клиента и сети). Токен без `exp` — не просрочен. */
+export function isTokenExpired(token, nowMs = Date.now(), skewSeconds = 10) {
+    const exp = decodeToken(token)?.exp;
+    return typeof exp === "number" && exp * 1000 <= nowMs + skewSeconds * 1000;
+}
+
 export function formatTokenDate(iso) {
     if (!iso) return "—";
     try {

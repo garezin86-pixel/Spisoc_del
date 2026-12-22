@@ -1,5 +1,5 @@
 import { apiRequest } from "../../api";
-import { buildRowsQuery } from "./tableLogic";
+import { buildRowsQuery, buildTotalsQuery } from "./tableLogic";
 
 // Слой API Smart Tables: только запросы, без состояния. Формат ответов описан в docs/smart-tables.md.
 
@@ -14,9 +14,20 @@ export function getMeta(token, source) {
 }
 
 /** Страница строк. `columns` — ключи через запятую, `filters` и `sort` уходят JSON-строками. */
-export function getRows(token, source, { columns, filters, sort, page, size }) {
-    const query = buildRowsQuery({ columns, filters, sort, page, size });
+export function getRows(token, source, { columns, filters, sort, search, page, size }) {
+    const query = buildRowsQuery({ columns, filters, sort, search, page, size });
     return apiRequest({ path: `/tables/${encodeURIComponent(source)}/rows?${query}`, token });
+}
+
+/** Итоги числовых колонок по ВСЕМ строкам под условиями (не только по странице): { rows, columns, currencies }. */
+export function getTotals(token, source, { columns, filters, search }) {
+    const query = buildTotalsQuery({ columns, filters, search });
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/totals?${query}`, token });
+}
+
+/** Заливка ячеек: `cells` — [{ row_id, field, color }], color null снимает заливку. Ответ: { source, cells }. */
+export function setFills(token, source, cells) {
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/fills`, method: "PUT", token, body: { cells } });
 }
 
 /** Правка одной ячейки. `version` — _version строки; при расхождении сервер отвечает 409. Ответ: { version, row }. */
@@ -78,6 +89,17 @@ export function addUserRow(token, tableId, values = {}) {
 
 export function deleteUserRow(token, tableId, rowId) {
     return apiRequest({ path: userTablePath(tableId, `/rows/${rowId}`), method: "DELETE", token });
+}
+
+/** История изменений ячейки: { supported, reason, items: [{ at, user_name, action, old, new, old_label, new_label }], truncated }. */
+export function getCellHistory(token, source, rowId, field, limit = 50) {
+    const params = new URLSearchParams({ field, limit: String(limit) });
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/${rowId}/history?${params}`, token });
+}
+
+/** Вернуть удалённую строку (отмена удаления, повтор добавления); строка, которая уже на месте, возвращается как есть. */
+export function restoreUserRow(token, tableId, rowId) {
+    return apiRequest({ path: userTablePath(tableId, `/rows/${rowId}/restore`), method: "POST", token });
 }
 
 const fileForm = (file, fields = {}) => {

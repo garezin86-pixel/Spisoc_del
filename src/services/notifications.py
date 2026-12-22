@@ -4,7 +4,9 @@ import structlog
 
 from src.bot.keyboards.notification_keyboard import task_action_keyboard
 from src.bot.setup import get_bot
-from src.db import get_session_maker
+
+# Платформенный путь (все компании, нет пользовательского контекста): сессии помечены platform, strict их пропускает.
+from src.db import get_platform_session_maker as get_session_maker
 from src.db.unit_of_work import UnitOfWork
 from src.models.notification_log import NotificationLogModel
 from src.utils.datetime_utils import to_local

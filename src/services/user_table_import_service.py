@@ -65,6 +65,8 @@ PREVIEW_ROWS = 10
 MAX_IMPORT_CELLS = 30_000
 INFER_SAMPLE_ROWS = 200
 IMPORT_TYPES = ("text", "number", "date", "boolean", "select")  # типы, которые заполняются из файла
+# Колонки, которые из файла не заполняются: связи (нужен id записи) и формулы (считаются сами)
+NOT_IMPORTABLE_TYPES = (*LINK_COLUMN_TYPES, "formula")
 
 _TRUE_WORDS = {"да", "д", "yes", "y", "true", "истина", "+", "✓", "1"}
 _FALSE_WORDS = {"нет", "н", "no", "n", "false", "ложь", "-", "0"}
@@ -325,7 +327,7 @@ class UserTableImportService:
         used: set[int] = set()
         suggested: dict[str, int] = {}
         for column in columns:
-            if column.data_type in LINK_COLUMN_TYPES:
+            if column.data_type in NOT_IMPORTABLE_TYPES:
                 continue
             for file_column in described.columns:
                 if file_column.index not in used and file_column.header.casefold() == column.name.casefold():
@@ -334,7 +336,7 @@ class UserTableImportService:
                     break
         described.table_columns = [
             ImportTargetColumn(
-                key=c.key, name=c.name, data_type=c.data_type, importable=c.data_type not in LINK_COLUMN_TYPES
+                key=c.key, name=c.name, data_type=c.data_type, importable=c.data_type not in NOT_IMPORTABLE_TYPES
             )
             for c in columns
         ]
@@ -364,6 +366,10 @@ class UserTableImportService:
             column = columns.get(key)
             if column is None:
                 raise HTTPException(422, f"Неизвестная колонка таблицы «{key}»")
+            if column.data_type == "formula":
+                raise HTTPException(
+                    422, f"Колонка «{column.name}» вычисляется по формуле: из файла её заполнить нельзя"
+                )
             if column.data_type in LINK_COLUMN_TYPES:
                 raise HTTPException(422, f"Колонку-связь «{column.name}» из файла заполнить нельзя")
             if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(header):

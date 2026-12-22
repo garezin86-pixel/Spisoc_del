@@ -260,6 +260,127 @@ def table_cell(column: ColumnDef, value: Any, money: bool = False) -> str:
     return safe_cell(value)
 
 
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_XLSX_MAX_TEXT = 32_000  # в ячейке Excel не больше 32 767 знаков
+_XLSX_DATE_FORMAT = "DD.MM.YYYY"
+_XLSX_MONEY_FORMAT = "#,##0.00"
+
+
+def xlsx_response(content: bytes, prefix: str) -> Response:
+    filename = f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _xlsx_value(column: ColumnDef, value: Any, money: bool) -> tuple[Any, str | None]:
+    """Значение ячейки для XLSX и её числовой формат. Числа и даты — настоящие числа и даты (по ним работают формулы и
+    сортировка Excel), всё остальное — текст. Текст помечается строкой явно, поэтому «=…» и «@…» не станут формулой."""
+    if value is None:
+        return None, None
+    if column.type == "boolean":
+        return ("Да" if value else "Нет"), None
+    if column.type in ("date", "datetime"):
+        try:
+            return datetime.fromisoformat(str(value)).date(), _XLSX_DATE_FORMAT
+        except ValueError:
+            return str(value), None
+    if column.type == "number" and not isinstance(value, bool):
+        number = Decimal(str(value))
+        if column.integer:
+            return int(number), None
+        return (round(float(number), 2), _XLSX_MONEY_FORMAT) if money else (float(number), None)
+    if column.type == "select":
+        labels = {"stage_kind": _STAGE_KIND_LABEL, "client_type": _TYPE_LABEL, "status": _STATUS_LABEL}.get(
+            column.key, {}
+        )
+        return str(labels.get(str(value), value)), None
+    return str(value), None
+
+
+def to_xlsx(title: str, header: list[str], rows: list[list[tuple[Any, str | None]]]) -> bytes:
+    """Книга Excel из заголовка и строк `(значение, числовой формат)`. Потоковая запись: 50 000 строк не раздувают
+    память. Шапка жирная и закреплена, включён автофильтр, ширина колонок по содержимому."""
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet(ILLEGAL_CHARACTERS_RE.sub("", title)[:31] or "Таблица")
+
+    def text_cell(value: str, **style: Any) -> Any:
+        cell = WriteOnlyCell(sheet, value=ILLEGAL_CHARACTERS_RE.sub("", value)[:_XLSX_MAX_TEXT])
+        cell.data_type = "s"  # строка явно: «=…» не выполняется как формула
+        for name, setting in style.items():
+            setattr(cell, name, setting)
+        return cell
+
+    widths = [min(max(len(h), 8), 50) for h in header]
+    for row in rows[:300]:
+        for i, (value, _fmt) in enumerate(row):
+            if value is not None:
+                widths[i] = min(max(widths[i], len(str(value)) + 2), 50)
+    sheet.freeze_panes = "A2"
+    for i, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(i)].width = width
+    if header:
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(header))}{max(len(rows) + 1, 2)}"
+
+    sheet.append([text_cell(h, font=Font(bold=True), alignment=Alignment(vertical="center")) for h in header])
+    for row in rows:
+        out: list[Any] = []
+        for value, fmt in row:
+            if value is None:
+                out.append(None)
+            elif isinstance(value, str):
+                out.append(text_cell(value))
+            elif fmt:
+                cell = WriteOnlyCell(sheet, value=value)
+                cell.number_format = fmt
+                out.append(cell)
+            else:
+                out.append(value)
+        sheet.append(out)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def table_xlsx(source: SourceDef, columns: list[ColumnDef], items: list[dict[str, Any]]) -> bytes:
+    """Таблица как XLSX: те же строки и колонки, что в CSV, но числа и даты — настоящие числа и даты."""
+    money_key = source.measure.key if source.measure else None
+    rows = [[_xlsx_value(c, item.get(c.key), c.key == money_key) for c in columns] for item in items]
+    return to_xlsx(source.label, [c.label for c in columns], rows)
+
+
+def report_xlsx(report: TableReportSchema) -> bytes:
+    """Сводка как XLSX: группа, количество и суммы по каждой валюте отдельной колонкой (числами), в конце итог."""
+    currencies = sorted({t.currency for g in (*report.groups, report.total) for t in g.totals})
+    measure_label = report.measure.label if report.measure else ""
+    header = [report.group_label, "Количество", *[f"{measure_label}, {c}" for c in currencies]]
+
+    def line(label: str, group: Any) -> list[tuple[Any, str | None]]:
+        by_currency = {t.currency: t.sum for t in group.totals}
+        sums = [(float(by_currency[c]), _XLSX_MONEY_FORMAT) if c in by_currency else (None, None) for c in currencies]
+        return [(label, None), (group.count, None), *sums]
+
+    rows = [line(g.label if g.label is not None else "Не указан", g) for g in report.groups]
+    if report.truncated:
+        rows.append(
+            [
+                (f"…ещё групп: {report.total_groups - len(report.groups)}", None),
+                (None, None),
+                *[(None, None)] * len(currencies),
+            ]
+        )
+    rows.append(line("Итого", report.total))
+    return to_xlsx("Сводка", header, rows)
+
+
 def table_csv(source: SourceDef, columns: list[ColumnDef], items: list[dict[str, Any]]) -> bytes:
     """Таблица как CSV: заголовки — подписи колонок, строки — как на экране (после фильтров и сортировки)."""
     money_key = source.measure.key if source.measure else None

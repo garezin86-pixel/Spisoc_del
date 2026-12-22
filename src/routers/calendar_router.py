@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Request, Response
 
 from src.core.dependencies import get_current_user
 from src.core.exceptions import not_found
-from src.db import SessionDep
+from src.db import PlatformSessionDep, SessionDep
 from src.models.user import UserModel
 from src.repositories.calendar_repository import CalendarRepository
 from src.schemas.calendar import CalendarFeedResponse
@@ -68,7 +68,7 @@ async def create_or_rotate_calendar_token(
         "Аутентификация через ?token=..., а не Bearer-заголовок — так его может опрашивать Google Calendar/Outlook."
     ),
 )
-async def calendar_feed(token: str, session: SessionDep):
+async def calendar_feed(token: str, session: PlatformSessionDep):
     ics_text = await get_calendar_service(session).build_feed_for_token(token)
     if ics_text is None:
         not_found("Неверная или отозванная ссылка на календарь")

@@ -76,6 +76,10 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
 
+      # Типы: ловит расхождения контрактов (например, параметр limit у репозитория) до запуска.
+      - name: Pyright (types)
+        run: pyright src
+
       - name: Run tests
         run: pytest tests/ -v --tb=short --cov=src --cov-report=term-missing --cov-fail-under=50
 

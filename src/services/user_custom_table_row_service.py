@@ -93,6 +93,8 @@ class UserCustomTableRowService:
             column = columns.get(key)
             if column is None:
                 raise HTTPException(422, f"Неизвестная колонка «{key}»")
+            if column.data_type == "formula":
+                raise HTTPException(422, f"Колонка «{column.name}» вычисляется по формуле и не редактируется")
             coerced[key] = coerce_value(column.name, column.data_type, column.options, raw, noun="Колонка")
         return coerced
 
@@ -105,7 +107,10 @@ class UserCustomTableRowService:
         values: dict[str, Any] = {}
         for key, column in columns.items():
             cell = cells_by_column.get(column.id)
-            values[key] = cell.value_for(column.data_type) if cell is not None else None
+            # У формулы нет сохранённых значений: её считает запрос таблицы (/tables/uct_N/rows)
+            values[key] = (
+                cell.value_for(column.data_type) if cell is not None and column.data_type != "formula" else None
+            )
         return UserTableRowSchema(
             id=row.id,
             values=values,
@@ -189,6 +194,23 @@ class UserCustomTableRowService:
         if changed:
             await logger.ainfo("user_table_row_updated", table_id=table_id, row_id=row_id)
         return self._schema(saved, columns, cells)
+
+    async def restore_row(self, table_id: int, row_id: int, user: UserModel) -> UserTableRowSchema:
+        """Вернуть удалённую строку (отмена удаления, повтор добавления). Строка, которая уже на месте,
+        возвращается как есть: повторный запрос ничего не ломает."""
+        columns = await self._columns_by_key(table_id, user, edit=True)
+        row = await self.row_repo.get_row(table_id, row_id)
+        if row is None:
+            row = await self.row_repo.get_deleted_row(table_id, row_id)
+            if row is None:
+                raise HTTPException(404, "Строка не найдена")
+            if await self.row_repo.count_rows(table_id) >= MAX_ROWS_PER_TABLE:
+                raise HTTPException(409, f"В таблице не больше {MAX_ROWS_PER_TABLE} строк")
+            self.row_repo.set_audit_user(user.id)
+            await self.row_repo.restore_row(row)
+            await logger.ainfo("user_table_row_restored", table_id=table_id, row_id=row_id)
+        cells = {c.column_id: c for c in await self.row_repo.list_cells([row.id])}
+        return self._schema(row, columns, cells)
 
     async def delete_row(self, table_id: int, row_id: int, user: UserModel) -> dict:
         await self._columns_by_key(table_id, user, edit=True)

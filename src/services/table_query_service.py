@@ -16,12 +16,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 
 from src.models.user import UserModel
 from src.repositories.table_repository import TableRepository
 from src.schemas.tables import (
     ColumnSchema,
+    CurrencyTotals,
     MeasureSchema,
     ReportGroup,
     ReportTotal,
@@ -31,6 +32,8 @@ from src.schemas.tables import (
     TableReportSchema,
     TableRowsSchema,
     TableSort,
+    TableTotalsSchema,
+    TotalsAgg,
 )
 from src.services.crm_export_service import MAX_EXPORT_ROWS
 from src.services.crm_export_service import PAGE as EXPORT_PAGE
@@ -46,6 +49,8 @@ from src.services.table_registry import (
 from src.services.user_custom_table_service import can_view_table
 
 MAX_FILTERS = 20
+MAX_SEARCH = 100  # символов в строке поиска
+MAX_TOTALS_COLUMNS = 20  # числовых колонок в одном запросе итогов
 MAX_SORTS = 3
 MAX_IN_VALUES = 100
 MAX_TEXT_VALUE = 200
@@ -260,6 +265,24 @@ class TableQueryService:
             columns.append(col)
         return columns
 
+    # ── поиск ────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _search_condition(available: dict[str, ColumnDef], selected: list[ColumnDef], search: str | None) -> Any | None:
+        """Поиск «как Ctrl+F»: подстрока без учёта регистра в текстовых колонках, которые видит пользователь. Если среди
+        показанных колонок текстовых нет, ищем по всем текстовым колонкам источника. Пустая строка — без условия."""
+        text = (search or "").strip()
+        if not text:
+            return None
+        if len(text) > MAX_SEARCH:
+            raise _bad(f"В поиске не больше {MAX_SEARCH} символов")
+        columns = [c for c in selected if c.type == "text" and c.filterable]
+        if not columns:
+            columns = [c for c in available.values() if c.type == "text" and c.filterable]
+        if not columns:
+            raise _bad("В этой таблице нет текстовых колонок для поиска")
+        pattern = _like_pattern(text)
+        return or_(*[c.expr.ilike(pattern, escape="\\") for c in columns])
+
     # ── запрос ───────────────────────────────────────────────────────────────
     @staticmethod
     def _check_limits(filters: list[TableFilter], sorts: list[TableSort]) -> None:
@@ -289,12 +312,94 @@ class TableQueryService:
         sorts: list[TableSort],
         page: int,
         size: int,
+        search: str | None = None,
     ) -> TableRowsSchema:
         self._check_limits(filters, sorts)
         source, available = await self._resolve(source_key, current_user)
         selected = self._select_columns(source, available, columns)
         conditions = self._conditions(source, available, current_user.workspace_id, filters)
-        return await self._page(source, available, selected, conditions, sorts, page, size)
+        searched = self._search_condition(available, selected, search)
+        if searched is not None:
+            conditions.append(searched)
+        result = await self._page(source, available, selected, conditions, sorts, page, size)
+        result.fills = await self._fills_for(source.key, selected, result.items)
+        return result
+
+    async def _fills_for(
+        self, source_key: str, selected: list[ColumnDef], items: list[dict[str, Any]]
+    ) -> dict[str, dict[str, str]]:
+        """Заливка ячеек показанной страницы: только строки и колонки, которые есть в ответе."""
+        keys = {c.key for c in selected}
+        fills: dict[str, dict[str, str]] = {}
+        for fill in await self.repo.get_fills(source_key, [item["_id"] for item in items]):
+            if fill.column_key in keys:
+                fills.setdefault(str(fill.row_id), {})[fill.column_key] = fill.color
+        return fills
+
+    # ── итоги ────────────────────────────────────────────────────────────────
+    async def totals(
+        self,
+        source_key: str,
+        current_user: UserModel,
+        columns: list[str] | None,
+        filters: list[TableFilter],
+        search: str | None = None,
+    ) -> TableTotalsSchema:
+        """Количество, сумма, среднее, минимум и максимум числовых колонок по ВСЕМ строкам, подходящим под условия.
+
+        Считаются только вещественные числовые колонки из `columns` (идентификаторы — нет). Деньги разных валют не
+        складываем: колонка суммы источника (`measure`) считается отдельно по каждой валюте."""
+        self._check_limits(filters, [])
+        source, available = await self._resolve(source_key, current_user)
+        selected = self._select_columns(source, available, columns)
+        conditions = self._conditions(source, available, current_user.workspace_id, filters)
+        searched = self._search_condition(available, selected, search)
+        if searched is not None:
+            conditions.append(searched)
+
+        numeric = [c for c in selected if c.type == "number" and not c.integer][:MAX_TOTALS_COLUMNS]
+        total_rows = await self.repo.count(source.joins(select(func.count())).where(*conditions))
+        measure_key = source.measure.key if source.measure else None
+        currency_expr = available[source.measure.currency_key].expr if source.measure else None
+
+        def aggregates(expr: Any) -> list[Any]:
+            return [func.count(expr), func.sum(expr), func.avg(expr), func.min(expr), func.max(expr)]
+
+        def agg(values: Any) -> dict[str, Any]:
+            count, total, average, low, high = values
+            number = lambda v: None if v is None else float(v)  # noqa: E731
+            return {
+                "count": int(count or 0),
+                "sum": number(total),
+                "avg": number(average),
+                "min": number(low),
+                "max": number(high),
+            }
+
+        plain = [c for c in numeric if c.key != measure_key]
+        by_column: dict[str, TotalsAgg] = {}
+        if plain:
+            parts: list[Any] = []
+            for c in plain:
+                parts.extend(aggregates(c.expr))
+            row = (await self.repo.rows(source.joins(select(*parts)).where(*conditions)))[0]
+            values = list(row.values())
+            for i, c in enumerate(plain):
+                by_column[c.key] = TotalsAgg(**agg(values[i * 5 : i * 5 + 5]))
+
+        currencies: dict[str, list[CurrencyTotals]] = {}
+        if measure_key and currency_expr is not None and any(c.key == measure_key for c in numeric):
+            amount = available[measure_key].expr
+            rows = await self.repo.rows(
+                source.joins(select(currency_expr.label("_currency"), *aggregates(amount)))
+                .where(*conditions)
+                .group_by(currency_expr)
+                .order_by(currency_expr.asc().nulls_last())
+            )
+            currencies[measure_key] = [
+                CurrencyTotals(currency=r["_currency"], **agg(list(r.values())[1:6])) for r in rows
+            ]
+        return TableTotalsSchema(source=source.key, rows=total_rows, columns=by_column, currencies=currencies)
 
     async def _page(
         self,
@@ -454,6 +559,7 @@ class TableQueryService:
         columns: list[str] | None,
         filters: list[TableFilter],
         sorts: list[TableSort],
+        search: str | None = None,
     ) -> tuple[SourceDef, list[ColumnDef], list[dict[str, Any]]]:
         """Все строки по условиям (постранично по EXPORT_PAGE) вместе с описанием выгружаемых колонок.
 
@@ -462,6 +568,9 @@ class TableQueryService:
         source, available = await self._resolve(source_key, current_user)
         selected = self._select_columns(source, available, columns)
         conditions = self._conditions(source, available, current_user.workspace_id, filters)
+        searched = self._search_condition(available, selected, search)
+        if searched is not None:
+            conditions.append(searched)
         first = await self._page(source, available, selected, conditions, sorts, 1, EXPORT_PAGE)
         if first.total > MAX_EXPORT_ROWS:
             raise HTTPException(

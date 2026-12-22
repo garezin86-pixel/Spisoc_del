@@ -5,6 +5,7 @@ from aiogram.types import Message
 
 from src.core.config import CHAT_BRIDGE_GROUP_ID
 from src.db import get_session_maker
+from src.db.tenant_scope import platform_context
 from src.db.unit_of_work import UnitOfWork
 
 logger = structlog.get_logger()
@@ -34,10 +35,12 @@ class AuthMiddleware(BaseMiddleware):
         if not isinstance(fsm_context, FSMContext):
             return await handler(event, data)
 
-        async with UnitOfWork(get_session_maker()) as uow:
-            if not event.from_user:
-                return
-            user = await uow.users.get_by_telegram_id(event.from_user.id)
+        # пользователь ещё не известен, поэтому его workspace определить нельзя: платформенный поиск по telegram_id
+        with platform_context():
+            async with UnitOfWork(get_session_maker()) as uow:
+                if not event.from_user:
+                    return
+                user = await uow.users.get_by_telegram_id(event.from_user.id)
 
         if not user:
             await logger.awarning(

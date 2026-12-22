@@ -14,6 +14,7 @@ coverage==7.14.1
 
 # Linting & formatting
 ruff==0.15.14
+pyright==1.1.414
 
 # Pre-commit hooks
 pre-commit==4.6.0

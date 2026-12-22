@@ -25,7 +25,7 @@ ORM-запросу автоматически добавляется `workspace_
 ленивые загрузки связей). Сервисам не нужно фильтровать вручную.
 
 Важные границы (читать перед тем, как на это полагаться):
-  * Режим TENANT_SCOPE_MODE (off | log | strict, по умолчанию log) решает, что
+  * Режим TENANT_SCOPE_MODE (off | log | strict, по умолчанию strict) решает, что
     делать с запросом к tenant-таблице, когда workspace не определён и сессия не
     помечена платформенной (platform_context / mark_session_platform):
     off — молча без фильтра (как раньше), log — то же + warning с местом вызова
@@ -150,7 +150,7 @@ def mark_session_platform(session: Session | AsyncSession) -> None:
 
 SCOPE_MODE_ENV = "TENANT_SCOPE_MODE"
 _MODES = ("off", "log", "strict")
-_DEFAULT_MODE = "log"
+_DEFAULT_MODE = "strict"
 _reported_sites: set[str] = set()
 _MAX_REPORTED_SITES = 500
 

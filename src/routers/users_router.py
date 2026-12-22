@@ -10,7 +10,7 @@ from src.core.dependencies import (
     get_current_user,
 )
 from src.core.exceptions import not_found
-from src.db import SessionDep
+from src.db import PlatformSessionDep, SessionDep
 from src.models.user import UserModel
 from src.repositories.groups_repository import GroupRepository
 from src.repositories.tag_repository import TagRepository
@@ -383,7 +383,7 @@ async def delete_my_avatar(
     summary="Получить аватар пользователя (без авторизации)",
     responses={404: {"description": "Аватар не задан"}},
 )
-async def get_user_avatar(user_id: int, session: SessionDep):
+async def get_user_avatar(user_id: int, session: PlatformSessionDep):
     user = await UserRepository(session).get_user_id(user_id)
     if not user or not user.avatar_storage_key:
         not_found("Аватар не задан")

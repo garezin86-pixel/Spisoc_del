@@ -5,7 +5,7 @@ from src.core.limiter import limiter
 
 # Redis берём из FastAPICache (он уже инициализирован в lifespan)
 from src.core.redis import get_redis
-from src.db import SessionDep
+from src.db import PlatformSessionDep, SessionDep
 from src.models.user import UserModel
 from src.repositories.two_factor_repository import TwoFactorRepository
 from src.repositories.users_repository import UserRepository
@@ -50,7 +50,7 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
     },
 )
 @limiter.limit("5/minute")
-async def login(request: Request, user: UserLogin, session: SessionDep):
+async def login(request: Request, user: UserLogin, session: PlatformSessionDep):
     redis = get_redis()
     return await AuthService(UserRepository(session), redis).login(user)
 
@@ -76,7 +76,7 @@ async def registration_options():
     },
 )
 @limiter.limit("30/minute")
-async def preview_invite(request: Request, token: str, session: SessionDep):
+async def preview_invite(request: Request, token: str, session: PlatformSessionDep):
     service = WorkspaceService(WorkspaceRepository(session), UserRepository(session))
     return InvitePreview(company_name=await service.preview_invite(token))
 
@@ -100,7 +100,7 @@ async def preview_invite(request: Request, token: str, session: SessionDep):
     },
 )
 @limiter.limit("5/minute")
-async def register(request: Request, data: RegisterRequest, session: SessionDep):
+async def register(request: Request, data: RegisterRequest, session: PlatformSessionDep):
     user_repo = UserRepository(session)
     service = WorkspaceService(WorkspaceRepository(session), user_repo)
     if data.company_name:
@@ -126,7 +126,7 @@ async def register(request: Request, data: RegisterRequest, session: SessionDep)
     },
 )
 @limiter.limit("5/minute")
-async def login_2fa(request: Request, data: TwoFactorLoginRequest, session: SessionDep):
+async def login_2fa(request: Request, data: TwoFactorLoginRequest, session: PlatformSessionDep):
     redis = get_redis()
     two_factor_service = TwoFactorService(TwoFactorRepository(session))
     return await AuthService(UserRepository(session), redis).login_with_2fa(
@@ -149,7 +149,7 @@ async def login_2fa(request: Request, data: TwoFactorLoginRequest, session: Sess
         401: {"description": "Токен истёк, отозван или невалидный"},
     },
 )
-async def refresh(data: RefreshRequest, session: SessionDep):
+async def refresh(data: RefreshRequest, session: PlatformSessionDep):
     redis = get_redis()
     return await AuthService(UserRepository(session), redis).refresh(data.refresh_token)
 

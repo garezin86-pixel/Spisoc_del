@@ -44,22 +44,29 @@ export function totalIn(group, currency) {
 /** Выгрузить может admin и manager; самостоятельную таблицу — тот, кто её видит (как на сервере). */
 export const canExport = ({ source, canManage }) => source.startsWith(USER_TABLE_PREFIX) || canManage;
 
-/** Адрес выгрузки текущей таблицы: те же колонки, фильтры и сортировка, что на экране. */
-export function exportPath(source, { keys, filters, sort }) {
+/** Форматы выгрузки; CSV сервер отдаёт по умолчанию, поэтому в адрес он не попадает. */
+export const EXPORT_FORMATS = { csv: { label: "CSV", ext: "csv" }, xlsx: { label: "XLSX", ext: "xlsx" } };
+
+/** Адрес выгрузки текущей таблицы: те же колонки, фильтры, сортировка и поиск, что на экране. */
+export function exportPath(source, { keys, filters, sort, search = "", format = "csv" }) {
     const params = new URLSearchParams();
     if (keys.length) params.set("columns", keys.join(","));
     if (filters.length) params.set("filters", JSON.stringify(filters));
     if (sort.length) params.set("sort", JSON.stringify(sort));
+    if (search.trim()) params.set("search", search.trim());
+    if (format === "xlsx") params.set("format", "xlsx");
     const query = params.toString();
     return `/tables/${encodeURIComponent(source)}/export${query ? `?${query}` : ""}`;
 }
 
 /** Адрес выгрузки сводки. */
-export function reportExportPath(source, { groupBy, filters }) {
+export function reportExportPath(source, { groupBy, filters, format = "csv" }) {
     const params = new URLSearchParams({ group_by: groupBy });
     if (filters.length) params.set("filters", JSON.stringify(filters));
+    if (format === "xlsx") params.set("format", "xlsx");
     return `/tables/${encodeURIComponent(source)}/report/export?${params}`;
 }
 
 /** Имя файла, если сервер его не прислал. */
-export const exportFallbackName = (source, report = false) => `${report ? "report" : "table"}_${source}.csv`;
+export const exportFallbackName = (source, report = false, format = "csv") =>
+    `${report ? "report" : "table"}_${source}.${EXPORT_FORMATS[format]?.ext ?? "csv"}`;

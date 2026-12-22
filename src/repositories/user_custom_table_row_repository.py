@@ -52,6 +52,21 @@ class UserCustomTableRowRepository:
         result = await self.session.execute(query)
         return result.scalar_one_or_none()
 
+    async def get_deleted_row(self, table_id: int, row_id: int) -> UserCustomTableRowModel | None:
+        """Удалённая (мягко) строка таблицы: нужна для восстановления («Отменить» удаление)."""
+        result = await self.session.execute(
+            select(UserCustomTableRowModel).where(
+                UserCustomTableRowModel.id == row_id,
+                UserCustomTableRowModel.table_id == table_id,
+                UserCustomTableRowModel.deleted_at.isnot(None),
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def restore_row(self, row: UserCustomTableRowModel) -> None:
+        row.restore(self.session)
+        await self.session.commit()
+
     async def list_cells(self, row_ids: Sequence[int]) -> list[UserCustomTableCellModel]:
         if not row_ids:
             return []

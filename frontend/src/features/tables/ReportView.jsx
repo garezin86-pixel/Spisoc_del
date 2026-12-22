@@ -33,11 +33,11 @@ export function ReportView({ token, source, meta, filters, canManage, refreshKey
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [token, source, meta, activeGroupBy, filtersId, refreshKey]);
 
-    const download = async () => {
+    const download = async (format = "csv") => {
         setExporting(true);
         setError(null);
         try {
-            await downloadFile({ path: reportExportPath(source, { groupBy: activeGroupBy, filters }), token, fallbackName: exportFallbackName(source, true) });
+            await downloadFile({ path: reportExportPath(source, { groupBy: activeGroupBy, filters, format }), token, fallbackName: exportFallbackName(source, true, format) });
         } catch (e) {
             setError(e.message);
         } finally {
@@ -62,9 +62,14 @@ export function ReportView({ token, source, meta, filters, canManage, refreshKey
                     {columns.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
                 </select>
                 {canExport({ source, canManage }) && report && (
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={exporting} onClick={download}>
-                        {exporting ? "Готовлю…" : "Выгрузить сводку (CSV)"}
-                    </button>
+                    <>
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={exporting} onClick={() => download("csv")}>
+                            {exporting ? "Готовлю…" : "Выгрузить сводку (CSV)"}
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={exporting} onClick={() => download("xlsx")}>
+                            Выгрузить сводку (XLSX)
+                        </button>
+                    </>
                 )}
             </div>
             {error && <div className="alert" role="alert">{error}</div>}

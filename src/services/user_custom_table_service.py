@@ -39,6 +39,9 @@ from src.schemas.user_custom_table import (
     UserTableSchema,
     UserTableUpdate,
 )
+from src.services.table_formula import FormulaError, formulas_using
+from src.services.table_formula import canonicalize as canonicalize_formula
+from src.services.table_formula import display as formula_display
 
 logger = structlog.get_logger()
 
@@ -112,6 +115,23 @@ class UserCustomTableService:
             raise HTTPException(403, "Менять таблицу может владелец, admin или manager")
         return table
 
+    @staticmethod
+    def _column_schema(
+        column: UserCustomTableColumnModel, columns: list[UserCustomTableColumnModel]
+    ) -> UserTableColumnSchema:
+        """Колонка для API; у формулы вместо ключей (`{c12}`) показываются названия колонок."""
+        schema = UserTableColumnSchema.model_validate(column)
+        if column.data_type == "formula":
+            schema = schema.model_copy(update={"formula": formula_display(column.formula, columns)})
+        return schema
+
+    @staticmethod
+    def _canonical_formula(text: str, columns: list[UserCustomTableColumnModel], own_id: int | None = None) -> str:
+        try:
+            return canonicalize_formula(text, columns, own_id)
+        except FormulaError as e:
+            raise HTTPException(422, str(e)) from None
+
     async def _schema(self, table: UserCustomTableModel, user: UserModel) -> UserTableSchema:
         columns = await self.repo.list_columns(table.id)
         member_can_edit = await self._member_can_edit(table, user)
@@ -124,7 +144,7 @@ class UserCustomTableService:
             owner_id=table.owner_id,
             can_edit_rows=can_edit_table_rows(table, user, member_can_edit),
             can_manage=can_manage_table(table, user),
-            columns=[UserTableColumnSchema.model_validate(c) for c in columns],
+            columns=[self._column_schema(c, columns) for c in columns],
             created_at=table.created_at,
             updated_at=table.updated_at,
         )
@@ -157,6 +177,9 @@ class UserCustomTableService:
     async def create_table(self, data: UserTableCreate, user: UserModel) -> UserTableSchema:
         if await self.repo.count_tables() >= MAX_TABLES_PER_WORKSPACE:
             raise HTTPException(409, f"В компании не больше {MAX_TABLES_PER_WORKSPACE} самостоятельных таблиц")
+        if any(c.data_type == "formula" for c in data.columns):
+            # Формула ссылается на колонки по названиям, а колонок ещё нет: добавьте её отдельно после создания таблицы
+            raise HTTPException(422, "Колонку-формулу добавьте после создания таблицы: сначала нужны числовые колонки")
         self.repo.set_audit_user(user.id)
         table = UserCustomTableModel(
             name=data.name,
@@ -214,17 +237,22 @@ class UserCustomTableService:
         if len(await self.repo.list_columns(table.id)) >= MAX_COLUMNS_PER_TABLE:
             raise HTTPException(409, f"В таблице не больше {MAX_COLUMNS_PER_TABLE} колонок")
         await self._require_unique_column_name(table.id, data.name)
+        existing = await self.repo.list_columns(table.id)
+        formula = (
+            self._canonical_formula(data.formula, existing) if data.data_type == "formula" and data.formula else None
+        )
         self.repo.set_audit_user(user.id)
         column = UserCustomTableColumnModel(
             table_id=table.id,
             name=data.name,
             data_type=data.data_type,
             options=data.options,
+            formula=formula,
             position=await self.repo.max_column_position(table.id) + 1,
         )
         created = await self.repo.create_column(column)
         await logger.ainfo("user_table_column_created", table_id=table.id, column_id=created.id)
-        return UserTableColumnSchema.model_validate(created)
+        return self._column_schema(created, [*existing, created])
 
     async def update_column(
         self, table_id: int, column_id: int, data: UserTableColumnUpdate, user: UserModel
@@ -234,18 +262,29 @@ class UserCustomTableService:
         changes = data.model_dump(exclude_unset=True)
         if "options" in changes and column.data_type != "select":
             raise HTTPException(422, "Значения списка есть только у колонки типа select")
+        if "formula" in changes and column.data_type != "formula":
+            raise HTTPException(422, "Формула есть только у колонки типа formula")
         if "name" in changes:
             await self._require_unique_column_name(table.id, changes["name"], exclude_id=column.id)
+        existing = await self.repo.list_columns(table.id)
+        if "formula" in changes:
+            changes["formula"] = self._canonical_formula(changes["formula"], existing, own_id=column.id)
         self.repo.set_audit_user(user.id)
         for key, value in changes.items():
             setattr(column, key, value)
         updated = await self.repo.update_column(column)
         await logger.ainfo("user_table_column_updated", table_id=table.id, column_id=column_id)
-        return UserTableColumnSchema.model_validate(updated)
+        return self._column_schema(updated, existing)
 
     async def delete_column(self, table_id: int, column_id: int, user: UserModel) -> dict:
         table = await self._managed_table_or_error(table_id, user)
         column = await self._column_or_404(table.id, column_id)
+        used_by = formulas_using(column, await self.repo.list_columns(table.id))
+        if used_by:
+            names = ", ".join(f"«{n}»" for n in used_by)
+            raise HTTPException(
+                409, f"Колонка «{column.name}» используется в формулах: {names}. Сначала измените или удалите их"
+            )
         self.repo.set_audit_user(user.id)
         await self.repo.soft_delete_column(column)
         await logger.ainfo("user_table_column_deleted", table_id=table.id, column_id=column_id)

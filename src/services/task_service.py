@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from typing import Protocol
+from typing import Protocol, cast
 
 import structlog
 from dateutil.relativedelta import relativedelta
@@ -180,7 +180,7 @@ class TaskService:
 
         visible = []
         for task in tasks:
-            if await can_edit_task(task, viewer, _GroupCache()):
+            if await can_edit_task(task, viewer, cast(AbstractGroupRepository, _GroupCache())):
                 visible.append(task)
                 if len(visible) == limit:
                     break

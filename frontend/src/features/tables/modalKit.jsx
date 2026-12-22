@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { COLUMN_TYPES, MAX_COLUMNS, VISIBILITY, newColumnDraft } from "./userTables";
+import { COLUMN_TYPES, FORMULA_HINT, MAX_COLUMNS, VISIBILITY, insertColumnRef, newColumnDraft } from "./userTables";
 
 // Общие кирпичики окон «своих таблиц» (этап 7.5): запуск действия с индикатором и ошибкой, редактор колонок,
 // выбор доступа.
@@ -24,7 +24,8 @@ export function useRun() {
 }
 
 /** Колонки новой таблицы: название, тип, для списка — значения по одному в строке. */
-export function ColumnsEditor({ drafts, onChange, types = COLUMN_TYPES, disabled = false, max = MAX_COLUMNS }) {
+// `numericColumns` — числовые колонки таблицы для подсказок в формуле (только когда в `types` есть формула).
+export function ColumnsEditor({ drafts, onChange, types = COLUMN_TYPES, disabled = false, max = MAX_COLUMNS, numericColumns = [] }) {
     const update = (i, patch) => onChange(drafts.map((d, j) => (j === i ? { ...d, ...patch } : d)));
     return (
         <div className="tbl-cols-editor">
@@ -51,6 +52,27 @@ export function ColumnsEditor({ drafts, onChange, types = COLUMN_TYPES, disabled
                             className="form-input tbl-col-options" aria-label={`Значения списка ${i + 1}`} rows={3} disabled={disabled}
                             placeholder="Значения: по одному в строке" value={d.optionsText} onChange={e => update(i, { optionsText: e.target.value })}
                         />
+                    )}
+                    {d.data_type === "formula" && (
+                        <div className="tbl-formula-edit">
+                            <input
+                                className="form-input" aria-label={`Формула колонки ${i + 1}`} placeholder="{Цена} * {Количество}" value={d.formula ?? ""}
+                                maxLength={500} disabled={disabled} onChange={e => update(i, { formula: e.target.value })}
+                            />
+                            {numericColumns.length > 0 && (
+                                <div className="tbl-formula-chips" aria-label="Вставить колонку в формулу">
+                                    {numericColumns.map(c => (
+                                        <button
+                                            key={c.id ?? c.name} type="button" className="btn btn-ghost btn-sm" disabled={disabled}
+                                            onClick={() => update(i, { formula: insertColumnRef(d.formula ?? "", c.name) })}
+                                        >
+                                            {c.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            <div className="tbl-hint">{FORMULA_HINT}</div>
+                        </div>
                     )}
                 </div>
             ))}

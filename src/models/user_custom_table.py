@@ -51,6 +51,8 @@ class UserTableColumnType(str, Enum):
     client = "client"
     deal = "deal"
     user = "user"
+    # Вычисляемая колонка: значение считается из формулы по числовым колонкам строки и нигде не хранится
+    formula = "formula"
 
 
 LINK_COLUMN_TYPES = (UserTableColumnType.client.value, UserTableColumnType.deal.value, UserTableColumnType.user.value)
@@ -96,6 +98,8 @@ class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     )  # UserTableColumnType; после создания не меняется
     options: Mapped[Optional[list[str]]] = mapped_column(JSON, nullable=True)  # только для типа «список»
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Только для типа formula: формула в каноническом виде, ссылки — ключи колонок `{c12}` (services/table_formula.py)
+    formula: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

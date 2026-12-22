@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 _engine = None
 _new_session = None
+_platform_session = None
 _tenant_autofill_installed = False
 
 
@@ -64,6 +65,22 @@ def get_session_maker():
     return _new_session
 
 
+def get_platform_session_maker():
+    """Фабрика сессий для ПЛАТФОРМЕННЫХ путей: планировщик, рассылки, SQLAdmin, вход, проверка токена.
+
+    Такие сессии осознанно не привязаны к одной компании (tenant_scope: info["platform"]) и в режиме strict не падают.
+    Если же в контексте (бот) или в сессии задан workspace, фильтр по нему действует как обычно."""
+    global _platform_session
+    if _platform_session is None:
+        _platform_session = async_sessionmaker(
+            get_engine(),
+            expire_on_commit=False,
+            class_=AsyncSession,
+            info={"platform": True},
+        )
+    return _platform_session
+
+
 async def get_session(retries: int = 5, delay: float = 2.0):
     session_maker = get_session_maker()
     try:
@@ -76,6 +93,20 @@ async def get_session(retries: int = 5, delay: float = 2.0):
 
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+async def get_platform_session(session: SessionDep):
+    """Сессия для публичных маршрутов без пользователя (вход, регистрация, refresh, приглашение, аватар, календарь).
+
+    Компания определяется только из найденной записи, поэтому до этого запросы платформенные: в strict они не падают.
+    Как только маршрут привяжет сессию к workspace (set_session_workspace), фильтр действует как обычно."""
+    from src.db.tenant_scope import mark_session_platform
+
+    mark_session_platform(session)
+    yield session
+
+
+PlatformSessionDep = Annotated[AsyncSession, Depends(get_platform_session)]
 
 
 class Base(DeclarativeBase):

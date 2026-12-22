@@ -19,7 +19,8 @@ import sys
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.db import get_session_maker
+# Платформенный путь (все компании, нет пользовательского контекста): сессии помечены platform, strict их пропускает.
+from src.db import get_platform_session_maker as get_session_maker
 from src.db.unit_of_work import UnitOfWork
 from src.models.user import UserModel
 from src.repositories.users_repository import UserRepository

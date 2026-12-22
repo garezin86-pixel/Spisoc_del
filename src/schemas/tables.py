@@ -5,6 +5,7 @@
 из реестра (src/services/table_registry.py): произвольный SQL и неизвестные поля не принимаются.
 """
 
+from datetime import datetime
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
@@ -77,6 +78,10 @@ class TableRowsSchema(BaseModel):
     page: int
     size: int
     pages: int
+    fills: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description='Заливка ячеек страницы: `{"<_id строки>": {"<ключ колонки>": "yellow"}}`; ячеек без заливки нет',
+    )
 
 
 class CellUpdate(BaseModel):
@@ -126,6 +131,71 @@ class TableReportSchema(BaseModel):
     total: ReportGroup
     total_groups: int = Field(description="Всего групп; в `groups` не больше 200 (`truncated`)")
     truncated: bool = False
+
+
+# ── итоги, заливка ─────────────────────────────────────────────────────────────
+FILL_COLORS = (
+    "yellow",
+    "green",
+    "blue",
+    "red",
+    "orange",
+    "purple",
+    "gray",
+)  # белый список: произвольный CSS не принимаем
+MAX_FILL_CELLS = 5000  # ячеек за один запрос заливки
+
+
+class TotalsAgg(BaseModel):
+    """Итоги одной колонки по всем строкам, подходящим под условия (не только по странице). `count` — строк, где
+    значение заполнено; у пустой колонки `sum`, `avg`, `min`, `max` — null."""
+
+    count: int
+    sum: Optional[float] = None
+    avg: Optional[float] = None
+    min: Optional[float] = None
+    max: Optional[float] = None
+
+
+class CurrencyTotals(TotalsAgg):
+    currency: Optional[str] = Field(None, description="Валюта; null — у строк валюта не указана")
+
+
+class TableTotalsSchema(BaseModel):
+    """Итоги числовых колонок. Деньги разных валют не складываются: у колонки суммы (`measure` источника) итоги идут
+    отдельно по каждой валюте (`currencies`), у остальных числовых колонок — общие (`columns`)."""
+
+    source: str
+    rows: int = Field(description="Всего строк по условиям")
+    columns: dict[str, TotalsAgg] = Field(default_factory=dict)
+    currencies: dict[str, list[CurrencyTotals]] = Field(default_factory=dict)
+
+
+class FillCell(BaseModel):
+    row_id: int = Field(..., description="id строки (`_id`)")
+    field: str = Field(..., min_length=1, max_length=64, description="Ключ колонки из /meta")
+    color: Optional[Literal["yellow", "green", "blue", "red", "orange", "purple", "gray"]] = Field(
+        None, description="Цвет заливки; null снимает заливку"
+    )
+
+
+class FillRequest(BaseModel):
+    cells: list[FillCell] = Field(..., min_length=1, max_length=MAX_FILL_CELLS)
+
+    @model_validator(mode="after")
+    def _unique_cells(self):
+        seen = set()
+        for cell in self.cells:
+            key = (cell.row_id, cell.field)
+            if key in seen:
+                raise ValueError(f"Ячейка {cell.row_id}:{cell.field} указана дважды")
+            seen.add(key)
+        return self
+
+
+class FillResult(BaseModel):
+    source: str
+    cells: int = Field(description="Сколько ячеек обработано")
 
 
 MAX_PASTE_ROWS = 500  # строк за одну вставку
@@ -186,3 +256,31 @@ class PasteResult(BaseModel):
     rows: int
     cells: int
     errors: list[PasteError] = Field(default_factory=list)
+
+
+class CellHistoryItem(BaseModel):
+    """Одно изменение ячейки. Значения — в том виде, как их отдаёт `/rows`; для связей (клиент, сделка,
+    пользователь) есть названия `old_label` и `new_label`."""
+
+    id: int
+    at: Optional[datetime] = Field(None, description="Когда изменено")
+    action: str = Field(..., description="create — ячейку заполнили впервые, update — изменили")
+    user_id: Optional[int] = Field(None, description="Кто изменил; пусто — фоновая задача или бот")
+    user_name: Optional[str] = None
+    old: Any = None
+    new: Any = None
+    old_label: Optional[str] = None
+    new_label: Optional[str] = None
+
+
+class CellHistory(BaseModel):
+    source: str
+    row_id: int
+    field: str
+    label: str
+    supported: bool = Field(
+        ..., description="False — у этой колонки истории нет (значение вычисляется или собрано из полей)"
+    )
+    reason: Optional[str] = None
+    items: list[CellHistoryItem] = Field(default_factory=list, description="От новых изменений к старым")
+    truncated: bool = Field(False, description="Показаны не все изменения: есть более старые")

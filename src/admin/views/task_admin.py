@@ -15,7 +15,9 @@ from src.admin.utils.url_helpers import URLS
 from src.core.exceptions import incorrect_valueerror
 from src.core.metrics import tasks_created
 from src.core.task_labels import PRIORITY_LABELS, RECURRENCE_RULE_LABELS, STATUS_LABELS
-from src.db import get_session_maker
+
+# Платформенный путь (все компании, нет пользовательского контекста): сессии помечены platform, strict их пропускает.
+from src.db import get_platform_session_maker as get_session_maker
 from src.db.unit_of_work import UnitOfWork
 from src.models import GroupModel, SpisokModel, UserModel
 from src.models.enums import RecurrenceRule
@@ -251,7 +253,7 @@ class TaskAdmin(ModelView, model=SpisokModel):
     ]
     column_searchable_list = [SpisokModel.title, SpisokModel.description]
 
-    column_filters = [
+    column_filters = [  # pyright: ignore[reportAssignmentType] — свои фильтры SQLAdmin не наследуют ColumnFilter
         StatusFilter(),
         AssignmentFilter(),
         ForeignKeyFilter(SpisokModel.group_id, GroupModel.name, title="Назначено на группу"),

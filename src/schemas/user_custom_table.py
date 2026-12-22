@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from src.schemas.custom_field import _name, _options
 
 UserTableVisibilityName = Literal["private", "shared", "restricted"]
-UserTableColumnTypeName = Literal["text", "number", "date", "boolean", "select", "client", "deal", "user"]
+UserTableColumnTypeName = Literal["text", "number", "date", "boolean", "select", "client", "deal", "user", "formula"]
 
 MAX_COLUMNS_PER_TABLE = 50
 
@@ -20,6 +20,12 @@ class UserTableColumnCreate(BaseModel):
         "(одна связь на ячейку, значение — id)",
     )
     options: Optional[list[str]] = Field(None, description="Допустимые значения; только для типа select")
+    formula: Optional[str] = Field(
+        None,
+        max_length=500,
+        description="Только для типа formula: например `{Цена} * {Количество}`. Названия колонок — в фигурных скобках, "
+        "можно ссылаться только на колонки типа number",
+    )
 
     @field_validator("name")
     @classmethod
@@ -32,6 +38,13 @@ class UserTableColumnCreate(BaseModel):
             self.options = _options(self.options or [])
         elif self.options is not None:
             raise ValueError("Значения списка задаются только для типа select")
+        if self.data_type == "formula":
+            text = (self.formula or "").strip()
+            if not text:
+                raise ValueError("Для колонки-формулы нужна формула")
+            self.formula = text
+        elif self.formula is not None:
+            raise ValueError("Формула задаётся только для типа formula")
         return self
 
 
@@ -41,6 +54,14 @@ class UserTableColumnUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     options: Optional[list[str]] = None
     position: Optional[int] = Field(default=None, ge=0, le=1000)
+    formula: Optional[str] = Field(default=None, max_length=500, description="Только у колонки типа formula")
+
+    @field_validator("formula")
+    @classmethod
+    def _f(cls, v):
+        if v is None or not v.strip():
+            raise ValueError("Формулу нельзя очистить")
+        return v.strip()
 
     @field_validator("name")
     @classmethod
@@ -71,6 +92,9 @@ class UserTableColumnSchema(BaseModel):
     data_type: str
     options: Optional[list[str]] = None
     position: int = 0
+    formula: Optional[str] = Field(
+        None, description="Для типа formula: формула с названиями колонок, как её вводил пользователь"
+    )
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -39,7 +39,7 @@ class AbstractTaskRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    async def get_last_appointed_tasks(self, pk: int) -> list[SpisokModel]:
+    async def get_last_appointed_tasks(self, pk: int, limit: int = 10) -> list[SpisokModel]:
         raise NotImplementedError
 
     @abstractmethod

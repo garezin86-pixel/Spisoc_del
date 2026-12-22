@@ -23,7 +23,7 @@ from aiogram.types import TelegramObject, User
 from sqlalchemy import select
 
 from src.db import get_session_maker
-from src.db.tenant_scope import workspace_context
+from src.db.tenant_scope import platform_context, workspace_context
 from src.models.user import UserModel
 from src.models.workspace import WorkspaceModel
 
@@ -52,14 +52,15 @@ class WorkspaceContextMiddleware(BaseMiddleware):
         tg_user: User | None = data.get("event_from_user")
         workspace_id = None
         if tg_user is not None:
-            async with get_session_maker()() as session:  # без привязки: workspace ещё неизвестен
-                row = (
-                    await session.execute(
-                        select(UserModel.workspace_id, WorkspaceModel.is_active)
-                        .join(WorkspaceModel, WorkspaceModel.id == UserModel.workspace_id)
-                        .where(UserModel.telegram_id == tg_user.id)
-                    )
-                ).first()
+            with platform_context():  # workspace ещё неизвестен: это и есть его определение
+                async with get_session_maker()() as session:
+                    row = (
+                        await session.execute(
+                            select(UserModel.workspace_id, WorkspaceModel.is_active)
+                            .join(WorkspaceModel, WorkspaceModel.id == UserModel.workspace_id)
+                            .where(UserModel.telegram_id == tg_user.id)
+                        )
+                    ).first()
             if row is not None:
                 workspace_id = row.workspace_id
                 if not row.is_active:
@@ -68,7 +69,11 @@ class WorkspaceContextMiddleware(BaseMiddleware):
                     await self._deny(event, tg_user.id, workspace_id)
                     return None
 
-        # Незарегистрированный пользователь (например, переходит по ссылке-приглашению)
-        # остаётся без привязки: его workspace определит сам токен приглашения.
+        # Незарегистрированный пользователь (например, переходит по ссылке-приглашению) без привязки:
+        # его workspace определит сам токен приглашения. Это явный платформенный режим (strict его пропускает),
+        # а не забытый контекст; зарегистрированный всегда работает внутри своей компании.
+        if workspace_id is None:
+            with platform_context():
+                return await handler(event, data)
         with workspace_context(workspace_id):
             return await handler(event, data)

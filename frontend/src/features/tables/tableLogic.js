@@ -6,28 +6,71 @@ export const MAX_IN_VALUES = 100; // столько же принимает се
 
 // ─── Запрос строк ─────────────────────────────────────────────────────────────
 /** Query-строка для GET /tables/{source}/rows: колонки через запятую, фильтры и сортировка — JSON. */
-export function buildRowsQuery({ columns, filters, sort, page = 1, size = PAGE_SIZE }) {
+export function buildRowsQuery({ columns, filters, sort, search, page = 1, size = PAGE_SIZE }) {
     const qs = new URLSearchParams();
     if (columns?.length) qs.set("columns", columns.join(","));
     if (filters?.length) qs.set("filters", JSON.stringify(filters));
     if (sort?.length) qs.set("sort", JSON.stringify(sort));
+    if (search?.trim()) qs.set("search", search.trim());
     qs.set("page", String(page));
     qs.set("size", String(size));
     return qs.toString();
 }
 
+/** Query-строка для GET /tables/{source}/totals: те же колонки, фильтры и поиск, что у строк (без сортировки и страниц). */
+export function buildTotalsQuery({ columns, filters, search }) {
+    const qs = new URLSearchParams();
+    if (columns?.length) qs.set("columns", columns.join(","));
+    if (filters?.length) qs.set("filters", JSON.stringify(filters));
+    if (search?.trim()) qs.set("search", search.trim());
+    return qs.toString();
+}
+
 // ─── Сортировка ───────────────────────────────────────────────────────────────
-/** Клик по заголовку: по возрастанию → по убыванию → порядок источника по умолчанию. Сортировка по одной колонке. */
+export const MAX_SORTS = 3; // столько ключей сортировки принимает сервер
+
+/**
+ * Клик по заголовку: по возрастанию → по убыванию → порядок источника по умолчанию. Заменяет всю сортировку одной колонкой;
+ * несколько колонок — Shift+клик (nextSortMulti) или меню колонки.
+ */
 export function nextSort(sort, key) {
-    const current = sort?.[0];
-    if (!current || current.field !== key) return [{ field: key, direction: "asc" }];
-    if (current.direction === "asc") return [{ field: key, direction: "desc" }];
+    const direction = sortDirection(sort, key);
+    if (direction === null) return [{ field: key, direction: "asc" }];
+    if (direction === "asc") return [{ field: key, direction: "desc" }];
     return [];
 }
 
+/** Shift+клик: добавить колонку вторым/третьим ключом; повторно — сменить направление, затем убрать. Больше MAX_SORTS не добавляет. */
+export function nextSortMulti(sort, key) {
+    const list = [...(sort ?? [])];
+    const i = list.findIndex(s => s.field === key);
+    if (i < 0) return list.length >= MAX_SORTS ? list : [...list, { field: key, direction: "asc" }];
+    if (list[i].direction === "asc") list[i] = { ...list[i], direction: "desc" };
+    else list.splice(i, 1);
+    return list;
+}
+
+/** Меню колонки: поставить колонку в сортировку. `add` — не трогая остальные ключи (если колонка уже есть, меняется её сторона). */
+export function setSortKey(sort, key, direction, { add = false } = {}) {
+    if (!add) return [{ field: key, direction }];
+    const list = [...(sort ?? [])];
+    const i = list.findIndex(s => s.field === key);
+    if (i >= 0) list[i] = { ...list[i], direction };
+    else if (list.length < MAX_SORTS) list.push({ field: key, direction });
+    return list;
+}
+
+export const removeSortKey = (sort, key) => (sort ?? []).filter(s => s.field !== key);
+
 export function sortDirection(sort, key) {
-    const current = sort?.[0];
-    return current && current.field === key ? current.direction : null;
+    const current = sort?.find(s => s.field === key);
+    return current ? current.direction : null;
+}
+
+/** Номер колонки среди ключей сортировки (1, 2, 3) или null. */
+export function sortPosition(sort, key) {
+    const i = (sort ?? []).findIndex(s => s.field === key);
+    return i >= 0 ? i + 1 : null;
 }
 
 // ─── Значения ─────────────────────────────────────────────────────────────────
@@ -239,6 +282,16 @@ export function toggleColumn(keys, key) {
 }
 
 /** Сдвинуть видимую колонку на `delta` позиций (−1 влево, +1 вправо). */
+/** Перетаскивание: колонка `from` встаёт на место колонки `to` (остальные сдвигаются). Неизвестные ключи ничего не меняют. */
+export function reorderColumn(keys, from, to) {
+    const a = keys.indexOf(from);
+    const b = keys.indexOf(to);
+    if (a < 0 || b < 0 || a === b) return keys;
+    const next = [...keys];
+    next.splice(b, 0, next.splice(a, 1)[0]);
+    return next;
+}
+
 export function moveColumn(keys, key, delta) {
     const from = keys.indexOf(key);
     const to = from + delta;

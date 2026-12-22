@@ -16,7 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import Numeric, Select, case, cast, func, null, select
 from sqlalchemy.orm import aliased
 
 from src.models.client import CLIENT_STATUSES, CLIENT_TYPES, ClientModel
@@ -33,6 +33,7 @@ from src.models.user_custom_table import (
     UserCustomTableModel,
     UserCustomTableRowModel,
 )
+from src.services.table_formula import to_sql
 
 # Типы значений, по которым группируют колонки своих полей и самостоятельных таблиц: у списка и флажка мало значений
 GROUPABLE_VALUE_TYPES = ("select", "boolean")
@@ -449,7 +450,29 @@ def user_table_source(
     row = UserCustomTableRowModel
     user_columns: list[ColumnDef] = []
     default_keys: list[str] = []
+    # Формула — SQL-выражение над числовыми колонками той же строки: не хранится, считается при каждом запросе,
+    # поэтому сортировка, фильтры, поиск, итоги и выгрузка работают как у обычных числовых колонок. Править её нельзя.
+    number_exprs = {
+        c.key: select(cell.value_number)
+        .where(cell.column_id == c.id, cell.row_id == row.id, cell.workspace_id == workspace_id)
+        .correlate_except(cell)
+        .scalar_subquery()
+        for c in columns
+        if c.data_type == "number"
+    }
     for column in columns:
+        if column.data_type == "formula":
+            user_columns.append(
+                ColumnDef(
+                    key=column.key,
+                    label=column.name,
+                    type="number",
+                    expr=to_sql(column.formula, number_exprs) if column.formula else cast(null(), Numeric),
+                    editable=False,
+                )
+            )
+            default_keys.append(column.key)
+            continue
         value_column = getattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
         expr = (
             select(value_column)

@@ -23,7 +23,9 @@ import httpx
 import structlog
 
 from src.core.ssrf_guard import assert_webhook_url_safe
-from src.db import get_session_maker
+
+# Платформенный путь (все компании, нет пользовательского контекста): сессии помечены platform, strict их пропускает.
+from src.db import get_platform_session_maker as get_session_maker
 from src.models.enums import WebhookEvent
 from src.repositories.webhook_repository import WebhookRepository
 

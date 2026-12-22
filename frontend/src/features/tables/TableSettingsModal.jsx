@@ -6,8 +6,8 @@ import {
     updateUserTable,
 } from "./tablesApi";
 import {
-    MAX_MEMBERS, addableUsers, columnsPayload, membersPayload, moveColumnRequests, newColumnDraft, optionsText, parseOptions,
-    typeLabel, validateColumns, validateTableName,
+    COLUMN_TYPES_WITH_FORMULA, FORMULA_HINT, MAX_MEMBERS, addableUsers, columnsPayload, membersPayload, moveColumnRequests,
+    newColumnDraft, optionsText, parseOptions, referencableColumns, typeLabel, validateColumns, validateTableName,
 } from "./userTables";
 
 const TABS = [["general", "Общее"], ["columns", "Колонки"], ["members", "Участники"]];
@@ -16,15 +16,19 @@ const TABS = [["general", "Общее"], ["columns", "Колонки"], ["member
 export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete, saveLabel = "Сохранить колонку" }) {
     const [name, setName] = useState(column.name);
     const [options, setOptions] = useState(optionsText(column.options));
-    useEffect(() => { setName(column.name); setOptions(optionsText(column.options)); }, [column.name, column.options]);
+    const [formula, setFormula] = useState(column.formula ?? "");
+    useEffect(() => { setName(column.name); setOptions(optionsText(column.options)); setFormula(column.formula ?? ""); }, [column.name, column.options, column.formula]);
 
     const isSelect = column.data_type === "select";
+    const isFormula = column.data_type === "formula";
     const parsed = parseOptions(options);
-    const dirty = name.trim() !== column.name || (isSelect && JSON.stringify(parsed) !== JSON.stringify(column.options ?? []));
+    const formulaChanged = isFormula && formula.trim() !== (column.formula ?? "");
+    const dirty = name.trim() !== column.name || (isSelect && JSON.stringify(parsed) !== JSON.stringify(column.options ?? [])) || formulaChanged;
     const save = () => {
         const patch = {};
         if (name.trim() !== column.name) patch.name = name.trim();
         if (isSelect && JSON.stringify(parsed) !== JSON.stringify(column.options ?? [])) patch.options = parsed;
+        if (formulaChanged) patch.formula = formula.trim();
         onSave(column, patch);
     };
 
@@ -44,6 +48,15 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
                     className="form-input tbl-col-options" aria-label={`Значения списка «${column.name}»`} rows={3} disabled={busy}
                     placeholder="Значения: по одному в строке" value={options} onChange={e => setOptions(e.target.value)}
                 />
+            )}
+            {isFormula && (
+                <div className="tbl-formula-edit">
+                    <input
+                        className="form-input" aria-label={`Формула колонки «${column.name}»`} value={formula} maxLength={500} disabled={busy}
+                        onChange={e => setFormula(e.target.value)}
+                    />
+                    <div className="tbl-hint">{FORMULA_HINT}</div>
+                </div>
             )}
             {dirty && <div><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={save}>{saveLabel}</button></div>}
         </div>
@@ -188,7 +201,7 @@ function ColumnsTab({ table, busy, run, setError, token, onSaved }) {
     const addColumns = async () => {
         const filled = drafts.filter(d => d.name.trim());
         if (!filled.length) { setError("Введите название колонки"); return; }
-        const taken = columns.map(c => newColumnDraft({ name: c.name, data_type: c.data_type, optionsText: optionsText(c.options) }));
+        const taken = columns.map(c => newColumnDraft({ name: c.name, data_type: c.data_type, optionsText: optionsText(c.options), formula: c.formula ?? "" }));
         const problem = validateColumns([...taken, ...filled]);
         if (problem) { setError(problem); return; }
         const done = await run(async () => {
@@ -205,7 +218,10 @@ function ColumnsTab({ table, busy, run, setError, token, onSaved }) {
                 <ColumnRow key={c.id} column={c} first={i === 0} last={i === columns.length - 1} busy={busy} onSave={saveColumn} onMove={moveColumn} onDelete={removeColumn} />
             ))}
             <div className="form-label" style={{ marginTop: 14 }}>Добавить колонки</div>
-            <ColumnsEditor drafts={drafts} onChange={setDrafts} disabled={busy} />
+            <ColumnsEditor
+                drafts={drafts} onChange={setDrafts} disabled={busy} types={COLUMN_TYPES_WITH_FORMULA}
+                numericColumns={referencableColumns(columns)}
+            />
             <div className="tbl-modal-actions">
                 <button type="button" className="btn btn-primary" disabled={busy} onClick={addColumns}>Добавить</button>
             </div>

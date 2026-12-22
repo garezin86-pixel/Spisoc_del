@@ -38,6 +38,7 @@ from src.db import get_engine
 from src.routers import api_router
 from src.routers.health_router import router as health_router
 from src.utils.cache_manager import cache_manager
+from src.utils.no_browser_cache import NoBrowserCacheMiddleware
 from src.utils.reminders import (
     notify_overdue,
     remind_contact_due,
@@ -320,6 +321,10 @@ app.add_middleware(
     # деплое (раздельные домены фронта и бэка на Render).
     expose_headers=["Content-Disposition"],
 )
+
+# Браузер не должен держать у себя ответы с max-age от fastapi-cache: после обновления страницы он показывал
+# устаревший список задач (см. src/utils/no_browser_cache.py).
+app.add_middleware(NoBrowserCacheMiddleware)
 
 # ── Rate limiting ─────────────────────────────────────────────────────────────
 app.state.limiter = limiter

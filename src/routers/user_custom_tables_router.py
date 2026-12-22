@@ -439,6 +439,26 @@ async def update_row(
     return await get_user_table_row_service(session).update_row(table_id, row_id, data, current_user)
 
 
+@router.post(
+    "/{table_id}/rows/{row_id}/restore",
+    response_model=UserTableRowSchema,
+    summary="Вернуть удалённую строку",
+    description="Отмена удаления (и повтор добавления) в таблице: строка возвращается с теми же значениями и номером. "
+    "Строка, которая уже на месте, возвращается без изменений. Права — как у удаления.",
+    responses={
+        404: {"description": "Таблица или строка не найдены"},
+        409: {"description": "В таблице уже максимум строк"},
+    },
+)
+async def restore_row(
+    table_id: int,
+    row_id: int,
+    session: SessionDep,
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await get_user_table_row_service(session).restore_row(table_id, row_id, current_user)
+
+
 @router.delete(
     "/{table_id}/rows/{row_id}",
     summary="Удалить строку",
