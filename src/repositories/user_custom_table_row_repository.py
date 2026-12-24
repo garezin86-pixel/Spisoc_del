@@ -27,7 +27,10 @@ class UserCustomTableRowRepository:
                 await self.session.scalar(
                     select(func.count())
                     .select_from(UserCustomTableRowModel)
-                    .where(UserCustomTableRowModel.table_id == table_id, UserCustomTableRowModel.not_deleted_filter())
+                    .where(
+                        UserCustomTableRowModel.table_id == table_id,
+                        UserCustomTableRowModel.not_deleted_filter(),
+                    )
                 )
             )
             or 0
@@ -36,7 +39,10 @@ class UserCustomTableRowRepository:
     async def list_rows(self, table_id: int, offset: int, limit: int) -> list[UserCustomTableRowModel]:
         result = await self.session.execute(
             select(UserCustomTableRowModel)
-            .where(UserCustomTableRowModel.table_id == table_id, UserCustomTableRowModel.not_deleted_filter())
+            .where(
+                UserCustomTableRowModel.table_id == table_id,
+                UserCustomTableRowModel.not_deleted_filter(),
+            )
             .order_by(UserCustomTableRowModel.id)
             .offset(offset)
             .limit(limit)
@@ -45,7 +51,8 @@ class UserCustomTableRowRepository:
 
     async def get_row(self, table_id: int, row_id: int, for_update: bool = False) -> UserCustomTableRowModel | None:
         """for_update=True блокирует строку до конца транзакции (в PostgreSQL), чтобы проверка версии и запись
-        не разошлись при одновременной правке; в SQLite блокировка не нужна и игнорируется."""
+        не разошлись при одновременной правке; в SQLite блокировка не нужна и игнорируется.
+        """
         query = select(UserCustomTableRowModel).where(
             UserCustomTableRowModel.id == row_id,
             UserCustomTableRowModel.table_id == table_id,
@@ -72,18 +79,25 @@ class UserCustomTableRowRepository:
         await self.session.commit()
 
     async def lock_columns(self, column_ids: Sequence[int]) -> None:
-        """Блокирует колонки с запретом повторов до конца транзакции (PostgreSQL): два одновременных запроса
-        не смогут оба пройти проверку и записать одно значение. Порядок по id — чтобы не было взаимных блокировок."""
+        """Блокирует активные колонки с запретом повторов до конца транзакции."""
         if column_ids:
             await self.session.execute(
                 select(UserCustomTableColumnModel.id)
-                .where(UserCustomTableColumnModel.id.in_(list(column_ids)))
+                .where(
+                    UserCustomTableColumnModel.id.in_(list(column_ids)),
+                    UserCustomTableColumnModel.not_deleted_filter(),
+                )
                 .order_by(UserCustomTableColumnModel.id)
                 .with_for_update()
             )
 
     async def column_values(
-        self, table_id: int, column_id: int, value_attr: str, equals: object = None, exclude_row_id: int | None = None
+        self,
+        table_id: int,
+        column_id: int,
+        value_attr: str,
+        equals: object = None,
+        exclude_row_id: int | None = None,
     ) -> list[tuple[int, object]]:
         """Заполненные значения колонки в живых строках: [(id строки, значение)]."""
         cell, row = UserCustomTableCellModel, UserCustomTableRowModel
@@ -91,7 +105,12 @@ class UserCustomTableRowRepository:
         query = (
             select(row.id, value)
             .join(cell, cell.row_id == row.id)
-            .where(row.table_id == table_id, row.not_deleted_filter(), cell.column_id == column_id, value.isnot(None))
+            .where(
+                row.table_id == table_id,
+                row.not_deleted_filter(),
+                cell.column_id == column_id,
+                value.isnot(None),
+            )
             .order_by(row.id)
         )
         if equals is not None:
