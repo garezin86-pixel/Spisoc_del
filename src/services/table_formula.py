@@ -6,6 +6,8 @@
     {Цена} * {Количество}            ссылка на колонку — её название в фигурных скобках
     ({Выручка} - {Расходы}) / {Выручка} * 100
     ROUND({Сумма} * 1.2; 2)          ROUND(число; знаков) и ABS(число); по-русски ОКРУГЛ и МОДУЛЬ
+    IF({Кол-во} > 10; 0.9; 1)        ЕСЛИ(условие; тогда; иначе), условие: = <> < > <= >=
+    MIN({A}; {B}) · MAX({A}; 0)      МИН и МАКС, от 2 до 10 значений
     -{Скидка}                         + - * /  (также × ÷ −), скобки, унарный минус; дробная часть: точка или запятая
 
 Правила:
@@ -21,16 +23,32 @@
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from operator import eq, ge, gt, le, lt, ne
 from typing import Any, Callable, Mapping, Sequence
 
-from sqlalchemy import Numeric, cast, func, literal, null
+from sqlalchemy import Numeric, case, cast, func, literal, null, or_
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.functions import GenericFunction
 
 MAX_FORMULA_LENGTH = 500
 MAX_NODES = 120
 MAX_REFS = 12
 RESULT_SCALE = 6
 
-FUNCTIONS = {"ROUND": "round", "ОКРУГЛ": "round", "ABS": "abs", "МОДУЛЬ": "abs"}
+MAX_MINMAX_ARGS = 10
+COMPARISONS = ("=", "<>", "<", ">", "<=", ">=")
+FUNCTIONS = {
+    "ROUND": "round",
+    "ОКРУГЛ": "round",
+    "ABS": "abs",
+    "МОДУЛЬ": "abs",
+    "IF": "if",
+    "ЕСЛИ": "if",
+    "MIN": "min",
+    "МИН": "min",
+    "MAX": "max",
+    "МАКС": "max",
+}
 _KEY_REF = re.compile(r"\{(c\d+)\}")
 
 
@@ -49,12 +67,12 @@ _TOKEN = re.compile(
     r"""\s*(?:
         (?P<num>\d+(?:[.,]\d+)?)
       | (?P<ref>\{[^{}\n]{1,100}\})
-      | (?P<op>[-+*/×÷−();])
+      | (?P<op><>|!=|<=|>=|[-+*/×÷−();<>=])
       | (?P<name>[A-Za-zА-Яа-яЁё_]+)
     )""",
     re.VERBOSE,
 )
-_OP_ALIASES = {"×": "*", "÷": "/", "−": "-"}
+_OP_ALIASES = {"×": "*", "÷": "/", "−": "-", "!=": "<>"}
 
 
 def tokenize(text: str) -> list[Token]:
@@ -116,14 +134,14 @@ class _Parser:
 
     def expr(self) -> Node:
         node = self.term()
-        while self.tok.kind == "op" and self.tok.text in "+-":
+        while self.tok.kind == "op" and self.tok.text in tuple("+-"):
             op = self.take().text
             node = self._node(("bin", op, node, self.term()))
         return node
 
     def term(self) -> Node:
         node = self.unary()
-        while self.tok.kind == "op" and self.tok.text in "*/":
+        while self.tok.kind == "op" and self.tok.text in tuple("*/"):
             op = self.take().text
             node = self._node(("bin", op, node, self.unary()))
         return node
@@ -167,15 +185,20 @@ class _Parser:
         name = FUNCTIONS.get(token.text.upper())
         if name is None:
             raise FormulaError(
-                f"Неизвестная функция «{token.text}». Доступны: ROUND (ОКРУГЛ), ABS (МОДУЛЬ). "
+                f"Неизвестная функция «{token.text}». Доступны: IF (ЕСЛИ), MIN (МИН), MAX (МАКС), "
+                "ROUND (ОКРУГЛ), ABS (МОДУЛЬ). "
                 "Названия колонок пишите в фигурных скобках"
             )
         self.expect("(")
+        if name == "if":
+            return self.condition()
         args = [self.expr()]
         while self.tok.kind == "op" and self.tok.text == ";":
             self.take()
             args.append(self.expr())
         self.expect(")")
+        if name in ("min", "max") and not 2 <= len(args) <= MAX_MINMAX_ARGS:
+            raise FormulaError(f"{token.text.upper()} принимает от 2 до {MAX_MINMAX_ARGS} значений через «;»")
         if name == "abs" and len(args) != 1:
             raise FormulaError("ABS принимает одно значение")
         if name == "round":
@@ -186,6 +209,20 @@ class _Parser:
                 if digits[0] != "num" or digits[1] != digits[1].to_integral_value() or not 0 <= digits[1] <= 10:
                     raise FormulaError("Количество знаков в ROUND — целое число от 0 до 10")
         return self._node(("fn", name, args))
+
+    def condition(self) -> Node:
+        """IF(левое сравнение правое; тогда; иначе) — открывающая скобка уже прочитана."""
+        left = self.expr()
+        token = self.take()
+        if token.kind != "op" or token.text not in COMPARISONS:
+            raise FormulaError("В IF первым идёт условие, например {Цена} > 100. Знаки: = <> < > <= >=")
+        right = self.expr()
+        self.expect(";")
+        then = self.expr()
+        self.expect(";")
+        other = self.expr()
+        self.expect(")")
+        return self._node(("if", token.text, left, right, then, other))
 
 
 def parse(text: str) -> Node:
@@ -199,6 +236,9 @@ def _walk(node: Node):
     elif node[0] == "bin":
         yield from _walk(node[2])
         yield from _walk(node[3])
+    elif node[0] == "if":
+        for part in node[2:]:
+            yield from _walk(part)
     elif node[0] == "fn":
         for arg in node[2]:
             yield from _walk(arg)
@@ -271,6 +311,38 @@ def formulas_using(column: Any, columns: Sequence[Any]) -> list[str]:
 
 
 # ─── Превращение в SQL ─────────────────────────────────────────────────────────────────────────────
+class _Least(GenericFunction):
+    name = "formula_least"
+    type = Numeric()
+    inherit_cache = True
+
+
+class _Greatest(GenericFunction):
+    name = "formula_greatest"
+    type = Numeric()
+    inherit_cache = True
+
+
+@compiles(_Least)
+def _least(element, compiler, **kw):
+    return f"LEAST({compiler.process(element.clauses, **kw)})"
+
+
+@compiles(_Least, "sqlite")
+def _least_sqlite(element, compiler, **kw):
+    return f"min({compiler.process(element.clauses, **kw)})"
+
+
+@compiles(_Greatest)
+def _greatest(element, compiler, **kw):
+    return f"GREATEST({compiler.process(element.clauses, **kw)})"
+
+
+@compiles(_Greatest, "sqlite")
+def _greatest_sqlite(element, compiler, **kw):
+    return f"max({compiler.process(element.clauses, **kw)})"
+
+
 def _num(value: Decimal) -> Any:
     return cast(literal(format(value, "f")), Numeric(38, 12))
 
@@ -298,7 +370,21 @@ def to_sql(canonical: str, expr_by_key: Mapping[str, Any]) -> Any:
                 "*": lambda: left * right,
                 "/": lambda: left / func.nullif(right, 0),
             }[n[1]]()
+        if kind == "if":
+            left, right = build(n[2]), build(n[3])
+            compare = {"=": eq, "<>": ne, "<": lt, ">": gt, "<=": le, ">=": ge}[n[1]]
+            # пустое значение в условии даёт пустой результат, а не ветку «иначе»
+            return case(
+                (or_(left.is_(None), right.is_(None)), cast(null(), Numeric(38, 12))),
+                (compare(left, right), build(n[4])),
+                else_=build(n[5]),
+            )
         if kind == "fn":
+            if n[1] in ("min", "max"):
+                args = [build(a) for a in n[2]]
+                # LEAST в PostgreSQL пропускает NULL, а min() в SQLite — нет: пустое всегда даёт пустое
+                pick = _Least if n[1] == "min" else _Greatest
+                return case((or_(*[a.is_(None) for a in args]), cast(null(), Numeric(38, 12))), else_=pick(*args))
             if n[1] == "abs":
                 return func.abs(build(n[2][0]), type_=Numeric)
             digits = int(n[2][1][1]) if len(n[2]) == 2 else 0

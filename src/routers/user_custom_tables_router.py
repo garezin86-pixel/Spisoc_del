@@ -15,6 +15,7 @@ from src.repositories.user_custom_table_repository import UserCustomTableReposit
 from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
 from src.repositories.users_repository import UserRepository
 from src.schemas.user_custom_table import (
+    DuplicatesReport,
     UserTableColumnCreate,
     UserTableColumnSchema,
     UserTableColumnUpdate,
@@ -472,3 +473,21 @@ async def delete_row(
     current_user: UserModel = Depends(get_current_user),
 ):
     return await get_user_table_row_service(session).delete_row(table_id, row_id, current_user)
+
+
+@router.get(
+    "/{table_id}/duplicates",
+    response_model=DuplicatesReport,
+    summary="Поиск дубликатов",
+    description="Группы строк с одинаковым набором значений в колонках `columns` (ключи `c<id>` через запятую). "
+    "Регистр не различается, строки без единого значения не считаются. Показываются до 200 групп.",
+    responses={404: {"description": "Таблица не найдена"}, 422: {"description": "Колонка не подходит"}},
+)
+async def find_duplicates(
+    table_id: int,
+    session: SessionDep,
+    columns: str = Query(..., max_length=1000),
+    current_user: UserModel = Depends(get_current_user),
+):
+    keys = [k.strip() for k in columns.split(",") if k.strip()]
+    return await get_user_table_row_service(session).find_duplicates(table_id, keys, current_user)

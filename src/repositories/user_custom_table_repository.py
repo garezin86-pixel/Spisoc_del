@@ -8,6 +8,7 @@ from src.models.user_custom_table import (
     UserCustomTableModel,
     UserTableVisibility,
 )
+from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
 
 
 class UserCustomTableRepository:
@@ -168,3 +169,8 @@ class UserCustomTableRepository:
 
     async def commit(self) -> None:
         await self.session.commit()
+
+    async def column_values(self, table_id: int, column_id: int, value_attr: str) -> list:
+        """Заполненные значения колонки в живых строках (для проверки перед включением правила)."""
+        rows = await UserCustomTableRowRepository(self.session).column_values(table_id, column_id, value_attr)
+        return [value for _row_id, value in rows]

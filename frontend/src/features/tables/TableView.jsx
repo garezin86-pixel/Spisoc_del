@@ -10,6 +10,7 @@ import { ImportRowsModal } from "./ImportRowsModal";
 import { PasteDialog } from "./PasteDialog";
 import { CellHistoryModal } from "./CellHistoryModal";
 import { RulesModal } from "./RulesModal";
+import { DuplicatesModal } from "./DuplicatesModal";
 import { loadColumnAggregates, saveColumnAggregates, withColumnAggregate } from "./columnAggregates";
 import { loadRules, saveRules } from "./conditional";
 import { ReportView } from "./ReportView";
@@ -18,7 +19,7 @@ import { TableSettingsModal } from "./TableSettingsModal";
 import { cellKey, createRowQueue, isCellEditable, parseCellInput, patchRow, sameValue, saveCell } from "./cellEdit";
 import { FLUSH_DELAY_MS, addEvent, emptyBatch, mergeRows, planRefresh, pruneToMeta } from "./liveSync";
 import {
-    addUserRow, deleteUserRow, deleteView, getMeta, getRows, getTotals, getUserTable, listViews, pasteCells, patchCell, restoreUserRow, setFills, updateView,
+    addUserRow, deleteUserRow, deleteView, getMeta, getRows, getSharedRules, getTotals, getUserTable, setSharedRules, listViews, pasteCells, patchCell, restoreUserRow, setFills, updateView,
 } from "./tablesApi";
 import { parseClipboard } from "./clipboard";
 import { entityForSource } from "./customFields";
@@ -88,6 +89,16 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [historyBusy, setHistoryBusy] = useState(false);
     const [rules, setRules] = useState(() => loadRules(source)); // условное форматирование: хранится в браузере по источнику
     const [showRules, setShowRules] = useState(false);
+    const [shared, setShared] = useState({ rules: [], can_edit: false }); // общие правила с сервера
+    // перечитываются при открытии таблицы и окна правил; без них таблица работает как раньше
+    useEffect(() => {
+        let cancelled = false;
+        getSharedRules(token, source)
+            .then(r => { if (!cancelled) setShared(r); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [token, source, showRules]);
+    const saveShared = async next => setShared(await setSharedRules(token, source, next));
     const [historyCell, setHistoryCell] = useState(null); // { rowId, key } — открыта «История изменений ячейки»
     const [filterRequest, setFilterRequest] = useState(null); // из меню колонки: «Фильтр по этой колонке»
     const [columnAggs, setColumnAggs] = useState(() => loadColumnAggregates(source)); // функция итога для каждой колонки отдельно
@@ -622,6 +633,11 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("fields")}>Свои поля</button>
                     </div>
                 )}
+                {isUserTable && mode === MODES.table && (
+                    <div className="tbl-actions">
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("duplicates")}>Дубликаты</button>
+                    </div>
+                )}
                 {isUserTable && (actions.addRow || actions.importRows || actions.settings) && (
                     <div className="tbl-actions">
                         {actions.addRow && <button type="button" className="btn btn-primary btn-sm" disabled={rowBusy} onClick={addRow}>+ строка</button>}
@@ -656,9 +672,9 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                             title="Первая колонка остаётся на месте при прокрутке вправо"
                             onClick={() => updateLayout(l => ({ ...l, freeze: !l.freeze }))}
                         >Закрепить 1-ю колонку</button>
-                        <button type="button" className={`btn btn-sm ${rules.length ? "btn-primary" : "btn-ghost"}`} onClick={() => setShowRules(true)}
+                        <button type="button" className={`btn btn-sm ${rules.length + shared.rules.length ? "btn-primary" : "btn-ghost"}`} onClick={() => setShowRules(true)}
                             title="Автоматическая заливка ячеек по значению">
-                            Условное форматирование{rules.length ? ` (${rules.length})` : ""}
+                            Условное форматирование{rules.length + shared.rules.length ? ` (${rules.length + shared.rules.length})` : ""}
                         </button>
                         {Object.keys(layout.widths).length > 0 && (
                             <button type="button" className="btn btn-ghost btn-sm" onClick={() => updateLayout(l => ({ ...l, widths: emptyLayout().widths }))}>
@@ -724,7 +740,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     onPasteText={(rect, text) => startBulk(rect, parseClipboard(text))}
                     onClearRange={rect => startBulk(rect, clearMatrix(rect), "очистка диапазона")}
                     onFillDown={rect => startBulk(rect, fillDownMatrix({ columns, items: data.items, rect }), "заполнение вниз")}
-                    onUndo={() => applyHistory("undo")} onRedo={() => applyHistory("redo")} rules={rules}
+                    onUndo={() => applyHistory("undo")} onRedo={() => applyHistory("redo")} rules={[...rules, ...shared.rules]}
                     layout={layout} onResizeColumn={resizeColumn} onResetWidth={resetWidth}
                     totals={totals} aggregate={layout.aggregate} columnAggs={columnAggs} onSetColumnAggregate={setColumnAggregate}
                     onSetSort={setSortFor} onHideColumn={hideColumn} onMoveColumn={moveColumnBy} onReorderColumns={reorderColumns} onFilterColumn={filterColumn} onShowHistory={(rowId, key) => setHistoryCell({ rowId, key })} onToggleFreeze={() => updateLayout(l => ({ ...l, freeze: !l.freeze }))}
@@ -750,6 +766,13 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 <RulesModal
                     columns={meta.columns} rules={rules} onClose={() => setShowRules(false)}
                     onChange={next => { setRules(next); saveRules(source, next); }}
+                    shared={shared.rules} canShare={shared.can_edit} onShare={saveShared}
+                />
+            )}
+            {dialog === "duplicates" && (
+                <DuplicatesModal
+                    token={token} tableId={tableId} columns={meta.columns} onClose={() => setDialog(null)}
+                    onShow={ids => { setSearch(""); setSearchQuery(""); setFilters([{ field: "id", op: "in", value: ids }]); setPage(1); }}
                 />
             )}
             {pastePlan && (

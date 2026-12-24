@@ -6,9 +6,9 @@
 """
 
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 FilterOp = Literal["eq", "ne", "contains", "gt", "gte", "lt", "lte", "in", "is_null", "not_null"]
 ColumnType = Literal["text", "number", "date", "datetime", "select", "user", "client", "deal", "boolean"]
@@ -46,6 +46,7 @@ class ColumnSchema(BaseModel):
     sortable: bool = True
     ops: list[FilterOp] = Field(default_factory=list, description="Допустимые операции фильтра")
     options: Optional[list[str]] = Field(default=None, description="Допустимые значения для select")
+    formula: Optional[str] = Field(None, description="Колонка вычисляется по этой формуле")
     groupable: bool = Field(False, description="По колонке можно строить сводку (`/report`)")
 
 
@@ -284,3 +285,33 @@ class CellHistory(BaseModel):
     reason: Optional[str] = None
     items: list[CellHistoryItem] = Field(default_factory=list, description="От новых изменений к старым")
     truncated: bool = Field(False, description="Показаны не все изменения: есть более старые")
+
+
+class TableRule(BaseModel):
+    """Правило условного форматирования. Смысл `op` — в интерфейсе (conditional.js)."""
+
+    id: str = Field(..., min_length=1, max_length=40)
+    column: str = Field(..., min_length=1, max_length=64)
+    op: Literal[
+        "gt", "gte", "lt", "lte", "eq", "ne", "between", "contains", "empty", "notempty",
+        "yes", "no", "overdue", "today", "within", "before", "after",
+    ]  # fmt: skip
+    value: Optional[Union[float, str]] = None
+    value2: Optional[float] = None
+    color: Literal["yellow", "green", "blue", "red", "orange", "purple", "gray"]
+
+    @field_validator("value")
+    @classmethod
+    def _short(cls, v):
+        if isinstance(v, str) and len(v) > 100:
+            raise ValueError("Значение правила не длиннее 100 символов")
+        return v
+
+
+class TableRules(BaseModel):
+    rules: list[TableRule] = Field(default_factory=list, max_length=20)
+
+
+class TableRulesResult(TableRules):
+    source: str
+    can_edit: bool

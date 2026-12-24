@@ -33,6 +33,7 @@ from src.models.user_custom_table import (
     UserCustomTableModel,
     UserCustomTableRowModel,
 )
+from src.services.table_formula import display as formula_display
 from src.services.table_formula import to_sql
 
 # Типы значений, по которым группируют колонки своих полей и самостоятельных таблиц: у списка и флажка мало значений
@@ -71,6 +72,7 @@ class ColumnDef:
     # (название клиента, стадии): группируем по id, иначе клиенты-тёзки слились бы в одну строку.
     groupable: bool = False
     group_id: Any = None
+    formula: str | None = None  # текст формулы с названиями колонок (для значка в заголовке)
 
 
 @dataclass(frozen=True)
@@ -469,6 +471,7 @@ def user_table_source(
                     type="number",
                     expr=to_sql(column.formula, number_exprs) if column.formula else cast(null(), Numeric),
                     editable=False,
+                    formula=formula_display(column.formula, columns) or "",
                 )
             )
             default_keys.append(column.key)

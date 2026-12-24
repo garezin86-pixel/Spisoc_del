@@ -300,6 +300,7 @@ export function DataGrid({
                                         title={c.sortable ? "Сортировать" : "По этой колонке сортировать нельзя"}
                                     >
                                         <span>{c.label}</span>
+                                        {c.formula != null && <span className="tbl-ro-mark" role="img" aria-label="Формула" title={`Формула: ${c.formula}`}>ƒ</span>}
                                         {c.linked && <span className="tbl-ro-mark" title="Из связанной записи или расчётная: только чтение">🔒</span>}
                                         {dir && <span className="tbl-sort-mark" aria-hidden="true">{(sort?.length ?? 0) > 1 ? sortPosition(sort, c.key) : ""}{dir === "asc" ? "▲" : "▼"}</span>}
                                     </button>

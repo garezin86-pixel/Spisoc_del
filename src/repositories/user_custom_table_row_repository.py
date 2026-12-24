@@ -4,7 +4,11 @@ from collections.abc import Sequence
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.user_custom_table import UserCustomTableCellModel, UserCustomTableRowModel
+from src.models.user_custom_table import (
+    UserCustomTableCellModel,
+    UserCustomTableColumnModel,
+    UserCustomTableRowModel,
+)
 
 
 class UserCustomTableRowRepository:
@@ -66,6 +70,35 @@ class UserCustomTableRowRepository:
     async def restore_row(self, row: UserCustomTableRowModel) -> None:
         row.restore(self.session)
         await self.session.commit()
+
+    async def lock_columns(self, column_ids: Sequence[int]) -> None:
+        """Блокирует колонки с запретом повторов до конца транзакции (PostgreSQL): два одновременных запроса
+        не смогут оба пройти проверку и записать одно значение. Порядок по id — чтобы не было взаимных блокировок."""
+        if column_ids:
+            await self.session.execute(
+                select(UserCustomTableColumnModel.id)
+                .where(UserCustomTableColumnModel.id.in_(list(column_ids)))
+                .order_by(UserCustomTableColumnModel.id)
+                .with_for_update()
+            )
+
+    async def column_values(
+        self, table_id: int, column_id: int, value_attr: str, equals: object = None, exclude_row_id: int | None = None
+    ) -> list[tuple[int, object]]:
+        """Заполненные значения колонки в живых строках: [(id строки, значение)]."""
+        cell, row = UserCustomTableCellModel, UserCustomTableRowModel
+        value = getattr(cell, value_attr)
+        query = (
+            select(row.id, value)
+            .join(cell, cell.row_id == row.id)
+            .where(row.table_id == table_id, row.not_deleted_filter(), cell.column_id == column_id, value.isnot(None))
+            .order_by(row.id)
+        )
+        if equals is not None:
+            query = query.where(value == equals)
+        if exclude_row_id is not None:
+            query = query.where(row.id != exclude_row_id)
+        return [(row_id, v) for row_id, v in (await self.session.execute(query)).all()]
 
     async def list_cells(self, row_ids: Sequence[int]) -> list[UserCustomTableCellModel]:
         if not row_ids:

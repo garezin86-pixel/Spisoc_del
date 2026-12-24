@@ -11,7 +11,8 @@ manager, а в таблице с ограниченным доступом ещ�
 """
 
 import math
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -30,11 +31,14 @@ from src.repositories.deal_repository import DealRepository
 from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
 from src.repositories.users_repository import UserRepository
 from src.schemas.user_custom_table import (
+    DuplicateGroup,
+    DuplicatesReport,
     UserTableRowCreate,
     UserTableRowSchema,
     UserTableRowsPage,
     UserTableRowUpdate,
 )
+from src.services.column_rules import normalize, range_error
 from src.services.row_version import require_current_version
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.value_coercion import coerce_value
@@ -42,6 +46,7 @@ from src.services.value_coercion import coerce_value
 logger = structlog.get_logger()
 
 MAX_ROWS_PER_TABLE = 50_000
+MAX_DUPLICATE_GROUPS = 200
 
 
 def _utcnow() -> datetime:
@@ -74,6 +79,68 @@ class UserCustomTableRowService:
             found, what = await self.user_repo.get_by_id(ref_id), "Пользователь"
         if found is None:
             raise HTTPException(422, f"Колонка «{column.name}»: {what} с id {ref_id} не найден")
+
+    async def _require_valid(
+        self, table_id: int, column: UserCustomTableColumnModel, value: Any, exclude_row_id: int | None = None
+    ) -> None:
+        """Диапазон (422) и запрет повторов (409) для нового значения ячейки."""
+        if value is None:
+            return
+        if column.data_type == "number":
+            problem = range_error(column.min_value, column.max_value, value)
+            if problem:
+                raise HTTPException(422, f"Колонка «{column.name}»: {problem}")
+        if not column.is_unique:
+            return
+        attr = CELL_VALUE_COLUMN_BY_TYPE[column.data_type]
+        is_text = isinstance(value, str)
+        found = await self.row_repo.column_values(
+            table_id, column.id, attr, equals=None if is_text else value, exclude_row_id=exclude_row_id
+        )
+        wanted = normalize(value)
+        for row_id, other in found:
+            if not is_text or normalize(other) == wanted:
+                raise HTTPException(409, f"Колонка «{column.name}»: такое значение уже есть (строка № {row_id})")
+
+    async def _lock_unique(self, columns: dict[str, UserCustomTableColumnModel], keys: Any) -> None:
+        await self.row_repo.lock_columns([columns[k].id for k in keys if k in columns and columns[k].is_unique])
+
+    async def find_duplicates(self, table_id: int, keys: list[str], user: UserModel) -> DuplicatesReport:
+        """Строки с одинаковым набором значений в колонках `keys`. Полностью пустые наборы не считаются."""
+        columns = await self._columns_by_key(table_id, user)
+        keys = list(dict.fromkeys(keys))
+        if not keys:
+            raise HTTPException(422, "Выберите хотя бы одну колонку")
+        for key in keys:
+            if key not in columns or columns[key].data_type == "formula":
+                raise HTTPException(422, f"По колонке «{key}» искать дубликаты нельзя")
+        by_row: dict[int, dict[str, Any]] = {}
+        for key in keys:
+            column = columns[key]
+            attr = CELL_VALUE_COLUMN_BY_TYPE[column.data_type]
+            for row_id, value in await self.row_repo.column_values(table_id, column.id, attr):
+                by_row.setdefault(row_id, {})[key] = value
+        groups: dict[tuple, list[int]] = {}
+        for row_id in sorted(by_row):
+            signature = tuple(normalize(by_row[row_id].get(k)) for k in keys)
+            groups.setdefault(signature, []).append(row_id)
+        repeated = sorted((ids for ids in groups.values() if len(ids) > 1), key=lambda ids: (-len(ids), ids[0]))
+
+        def shown(value: Any) -> Any:
+            if isinstance(value, Decimal):
+                return float(value)
+            return value.isoformat() if isinstance(value, date) else value
+
+        return DuplicatesReport(
+            columns=keys,
+            groups=[
+                DuplicateGroup(values={k: shown(by_row[ids[0]].get(k)) for k in keys}, row_ids=ids)
+                for ids in repeated[:MAX_DUPLICATE_GROUPS]
+            ],
+            total_groups=len(repeated),
+            total_rows=sum(len(ids) for ids in repeated),
+            truncated=len(repeated) > MAX_DUPLICATE_GROUPS,
+        )
 
     async def _columns_by_key(
         self, table_id: int, user: UserModel, edit: bool = False
@@ -148,6 +215,9 @@ class UserCustomTableRowService:
                 await self._verify_link(columns[key], value)
         if await self.row_repo.count_rows(table_id) >= MAX_ROWS_PER_TABLE:
             raise HTTPException(409, f"В таблице не больше {MAX_ROWS_PER_TABLE} строк")
+        await self._lock_unique(columns, coerced)
+        for key, value in coerced.items():
+            await self._require_valid(table_id, columns[key], value)
         self.row_repo.set_audit_user(user.id)
         cells = []
         for key, value in coerced.items():
@@ -166,6 +236,7 @@ class UserCustomTableRowService:
         self, table_id: int, row_id: int, data: UserTableRowUpdate, user: UserModel
     ) -> UserTableRowSchema:
         columns = await self._columns_by_key(table_id, user, edit=True)
+        await self._lock_unique(columns, data.values)  # до блокировки строки: единый порядок блокировок
         row = await self._row_or_404(table_id, row_id, for_update=True)
         require_current_version(row.updated_at, data.version)
         coerced = self._coerce_values(columns, data.values)
@@ -180,6 +251,7 @@ class UserCustomTableRowService:
             current = getattr(cell, attr) if cell is not None else None
             if current == value:
                 continue  # значение не изменилось — ничего не пишем (и связь не перепроверяем)
+            await self._require_valid(table_id, column, value, exclude_row_id=row.id)
             if value is not None and column.data_type in LINK_COLUMN_TYPES:
                 await self._verify_link(column, value)
             if cell is None:
@@ -206,6 +278,13 @@ class UserCustomTableRowService:
                 raise HTTPException(404, "Строка не найдена")
             if await self.row_repo.count_rows(table_id) >= MAX_ROWS_PER_TABLE:
                 raise HTTPException(409, f"В таблице не больше {MAX_ROWS_PER_TABLE} строк")
+            # пока строка была удалена, её значение могли занять
+            await self._lock_unique(columns, columns)
+            old = {c.column_id: c for c in await self.row_repo.list_cells([row.id])}
+            for column in columns.values():
+                if column.is_unique and column.id in old:
+                    value = getattr(old[column.id], CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
+                    await self._require_valid(table_id, column, value, exclude_row_id=row.id)
             self.row_repo.set_audit_user(user.id)
             await self.row_repo.restore_row(row)
             await logger.ainfo("user_table_row_restored", table_id=table_id, row_id=row_id)

@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 from src.models.user import UserModel, UserRole
 from src.models.user_custom_table import (
+    CELL_VALUE_COLUMN_BY_TYPE,
     UserCustomTableColumnModel,
     UserCustomTableMemberModel,
     UserCustomTableModel,
@@ -38,7 +39,9 @@ from src.schemas.user_custom_table import (
     UserTableMembersUpdate,
     UserTableSchema,
     UserTableUpdate,
+    check_column_rules,
 )
+from src.services.column_rules import normalize, plain_number, range_error
 from src.services.table_formula import FormulaError, formulas_using
 from src.services.table_formula import canonicalize as canonicalize_formula
 from src.services.table_formula import display as formula_display
@@ -189,7 +192,15 @@ class UserCustomTableService:
             owner_id=user.id,
         )
         columns = [
-            UserCustomTableColumnModel(name=c.name, data_type=c.data_type, options=c.options, position=i)
+            UserCustomTableColumnModel(
+                name=c.name,
+                data_type=c.data_type,
+                options=c.options,
+                position=i,
+                is_unique=c.is_unique,
+                min_value=c.min_value,
+                max_value=c.max_value,
+            )
             for i, c in enumerate(data.columns)
         ]
         created = await self.repo.create_table(table, columns)
@@ -232,6 +243,42 @@ class UserCustomTableService:
             if other.id != exclude_id and other.name.casefold() == key:
                 raise HTTPException(409, f"Колонка «{other.name}» уже есть")
 
+    async def _check_new_rules(self, column: UserCustomTableColumnModel, changes: dict) -> None:
+        """Нельзя включить правило, которое уже нарушено: сначала данные исправляют (поможет поиск дубликатов)."""
+        if not {"is_unique", "min_value", "max_value"} & changes.keys():
+            return
+        unique = changes.get("is_unique", column.is_unique)
+        low = changes.get("min_value", column.min_value)
+        high = changes.get("max_value", column.max_value)
+        low = None if low is None else float(low)
+        high = None if high is None else float(high)
+        try:
+            check_column_rules(column.data_type, unique, low, high)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        turning_on = unique and not column.is_unique
+        new_range = ("min_value" in changes or "max_value" in changes) and (low is not None or high is not None)
+        if not turning_on and not new_range:
+            return
+        values = await self.repo.column_values(column.table_id, column.id, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
+        if new_range:
+            outside = [v for v in values if range_error(low, high, v)]
+            if outside:
+                raise HTTPException(
+                    409,
+                    f"Диапазон нельзя задать: вне него уже {len(outside)} "
+                    f"значений, например {plain_number(outside[0])}",
+                )
+        if turning_on:
+            seen: set = set()
+            for value in values:
+                if normalize(value) in seen:
+                    raise HTTPException(
+                        409,
+                        f"В колонке «{column.name}» уже есть повторы. Найдите их через «Поиск дубликатов» и исправьте",
+                    )
+                seen.add(normalize(value))
+
     async def add_column(self, table_id: int, data: UserTableColumnCreate, user: UserModel) -> UserTableColumnSchema:
         table = await self._managed_table_or_error(table_id, user)
         if len(await self.repo.list_columns(table.id)) >= MAX_COLUMNS_PER_TABLE:
@@ -248,6 +295,9 @@ class UserCustomTableService:
             data_type=data.data_type,
             options=data.options,
             formula=formula,
+            is_unique=data.is_unique,
+            min_value=data.min_value,
+            max_value=data.max_value,
             position=await self.repo.max_column_position(table.id) + 1,
         )
         created = await self.repo.create_column(column)
@@ -269,6 +319,7 @@ class UserCustomTableService:
         existing = await self.repo.list_columns(table.id)
         if "formula" in changes:
             changes["formula"] = self._canonical_formula(changes["formula"], existing, own_id=column.id)
+        await self._check_new_rules(column, changes)
         self.repo.set_audit_user(user.id)
         for key, value in changes.items():
             setattr(column, key, value)

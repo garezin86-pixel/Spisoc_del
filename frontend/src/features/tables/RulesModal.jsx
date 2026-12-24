@@ -5,7 +5,7 @@ import { FILL_PALETTE, fillClass } from "./layout";
 
 // Окно «Условное форматирование»: правила «если значение такое, закрасить ячейку». Для колонки действует первое
 // подходящее правило сверху вниз; цвет, поставленный вручную, всегда сильнее правила. Правила хранятся в браузере.
-export function RulesModal({ columns, rules, onChange, onClose }) {
+export function RulesModal({ columns, rules, onChange, onClose, shared = [], canShare = false, onShare }) {
     const first = columns[0];
     const [form, setForm] = useState({ column: first?.key ?? "", op: first ? opsFor(first.type)[0].key : "", value: "", value2: "", color: "red" });
     const [error, setError] = useState(null);
@@ -27,6 +27,25 @@ export function RulesModal({ columns, rules, onChange, onClose }) {
         setForm(f => ({ ...f, value: "", value2: "" }));
     };
     const remove = id => onChange(rules.filter(r => r.id !== id));
+    // Общие правила живут на сервере: список заменяется целиком, личная копия убирается только после успеха
+    const [busy, setBusy] = useState(false);
+    const saveShared = async next => {
+        setBusy(true);
+        setError(null);
+        try {
+            await onShare(next);
+            return true;
+        } catch (e) {
+            setError(e.message);
+            return false;
+        } finally {
+            setBusy(false);
+        }
+    };
+    const share = async rule => {
+        if (shared.length >= MAX_RULES) { setError(`Не больше ${MAX_RULES} общих правил`); return; }
+        if (await saveShared([...shared, rule])) remove(rule.id);
+    };
     const move = (index, delta) => {
         const next = [...rules];
         const target = index + delta;
@@ -39,7 +58,8 @@ export function RulesModal({ columns, rules, onChange, onClose }) {
         <Modal title="Условное форматирование" onClose={onClose} width={620}>
             <p className="tbl-modal-text">
                 Ячейки закрашиваются автоматически по значению. Для колонки действует первое подходящее правило сверху вниз.
-                Цвет, поставленный вручную, сильнее правила. Правила хранятся в этом браузере.
+                Цвет, поставленный вручную, сильнее правила. Личные правила хранятся в этом браузере и действуют раньше общих;
+                общие видят все, у кого есть доступ к таблице.
             </p>
 
             {rules.length === 0 ? (
@@ -53,9 +73,28 @@ export function RulesModal({ columns, rules, onChange, onClose }) {
                             <button type="button" className="btn btn-ghost btn-sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Выше">↑</button>
                             <button type="button" className="btn btn-ghost btn-sm" disabled={i === rules.length - 1} onClick={() => move(i, 1)} aria-label="Ниже">↓</button>
                             <button type="button" className="btn btn-ghost btn-sm" onClick={() => remove(rule.id)} aria-label="Удалить правило">✕</button>
+                            {canShare && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => share(rule)}>Сделать общим</button>}
                         </li>
                     ))}
                 </ul>
+            )}
+
+            {shared.length > 0 && (
+                <div>
+                    <div className="form-label">Общие правила</div>
+                    <ul className="tbl-rules">
+                        {shared.map(rule => (
+                            <li key={rule.id} className="tbl-rule">
+                                <span className={`tbl-swatch ${fillClass(rule.color)}`} aria-hidden="true" />
+                                <span className="tbl-rule-text">{describeRule(rule, columns)}</span>
+                                {canShare && (
+                                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label="Удалить общее правило"
+                                        onClick={() => saveShared(shared.filter(r => r.id !== rule.id))}>✕</button>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
             )}
 
             <form onSubmit={add} className="tbl-rule-form">

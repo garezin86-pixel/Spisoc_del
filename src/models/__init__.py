@@ -18,6 +18,7 @@ from src.models.project import ProjectModel
 from src.models.push_subscription import PushSubscriptionModel
 from src.models.scheduled_event import ScheduledEventModel
 from src.models.table_cell_fill import TableCellFillModel
+from src.models.table_rule import TableRuleSetModel
 from src.models.table_view import TableViewModel
 from src.models.tag import TagModel, task_tags
 from src.models.task import SpisokModel
@@ -73,6 +74,7 @@ __all__ = [
     "UserCustomTableCellModel",
     "UserCustomTableMemberModel",
     "TableCellFillModel",
+    "TableRuleSetModel",
     "TableViewModel",
     "CustomFieldModel",
     "CustomFieldValueModel",

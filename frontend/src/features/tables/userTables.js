@@ -90,7 +90,8 @@ export function columnsPayload(drafts) {
 }
 
 /** Подсказка по записи формулы: показывается под полем ввода. */
-export const FORMULA_HINT = "Названия колонок — в фигурных скобках, например {Цена} * {Количество}. Можно + − * /, скобки, ROUND({Сумма}; 2) и ABS(…). "
+export const FORMULA_HINT = "Названия колонок — в фигурных скобках, например {Цена} * {Количество}. Можно + − * /, скобки, ROUND({Сумма}; 2), ABS(…), MIN(…; …), MAX(…; …) "
+    + "и IF(условие; тогда; иначе), например IF({Количество} > 10; 0,9; 1). "
     + "Пустая ячейка или деление на ноль дают пустой результат.";
 
 /** Вставка по клику: название числовой колонки в скобках; пробел добавляется, кроме начала и места сразу после «(». */
@@ -221,4 +222,33 @@ export function moveColumnRequests(columns, columnId, delta) {
     const [moved] = sorted.splice(from, 1);
     sorted.splice(to, 0, moved);
     return sorted.flatMap((c, index) => (c.position === index ? [] : [{ id: c.id, position: index }]));
+}
+
+// ─── Проверка данных колонки: запрет повторов и диапазон ──────────────────────
+export const UNIQUE_TYPES = ["text", "number", "date", "select", "client", "deal", "user"];
+
+export const rulesDraft = column => ({
+    unique: Boolean(column.is_unique),
+    min: column.min_value ?? "",
+    max: column.max_value ?? "",
+});
+
+/** Что отправить в PATCH по черновику правил: { patch } или { error }. Пустая граница убирает её (null). */
+export function rulesPatch(column, draft) {
+    const patch = {};
+    if (draft.unique !== Boolean(column.is_unique)) patch.is_unique = draft.unique;
+    if (column.data_type === "number") {
+        const bounds = {};
+        for (const [field, raw] of [["min_value", draft.min], ["max_value", draft.max]]) {
+            const text = String(raw).replace(/\s/g, "").replace(",", ".");
+            const value = text === "" ? null : Number(text);
+            if (value !== null && !Number.isFinite(value)) return { error: "Граница диапазона должна быть числом" };
+            bounds[field] = value;
+            if (value !== (column[field] ?? null)) patch[field] = value;
+        }
+        if (bounds.min_value !== null && bounds.max_value !== null && bounds.min_value > bounds.max_value) {
+            return { error: "Минимум больше максимума" };
+        }
+    }
+    return { patch };
 }

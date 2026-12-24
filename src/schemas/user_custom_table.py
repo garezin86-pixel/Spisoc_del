@@ -11,6 +11,20 @@ UserTableColumnTypeName = Literal["text", "number", "date", "boolean", "select",
 
 MAX_COLUMNS_PER_TABLE = 50
 
+# Типы, для которых имеет смысл запрет повторов (у флажка два значения, у формулы своих значений нет)
+UNIQUE_COLUMN_TYPES = ("text", "number", "date", "select", "client", "deal", "user")
+_LIMIT = 10**14 - 1
+
+
+def check_column_rules(data_type: str, is_unique: bool, min_value: Any, max_value: Any) -> None:
+    """Сочетаются ли настройки проверки с типом колонки. ValueError с понятным текстом."""
+    if is_unique and data_type not in UNIQUE_COLUMN_TYPES:
+        raise ValueError("Запрет повторов недоступен для флажка и формулы")
+    if (min_value is not None or max_value is not None) and data_type != "number":
+        raise ValueError("Диапазон задаётся только для числовой колонки")
+    if min_value is not None and max_value is not None and min_value > max_value:
+        raise ValueError("Минимум больше максимума")
+
 
 class UserTableColumnCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
@@ -27,6 +41,10 @@ class UserTableColumnCreate(BaseModel):
         "можно ссылаться только на колонки типа number",
     )
 
+    is_unique: bool = Field(False, description="Запретить повторяющиеся значения (без учёта регистра)")
+    min_value: Optional[float] = Field(None, ge=-_LIMIT, le=_LIMIT, description="Только для number")
+    max_value: Optional[float] = Field(None, ge=-_LIMIT, le=_LIMIT, description="Только для number")
+
     @field_validator("name")
     @classmethod
     def _n(cls, v):
@@ -34,6 +52,7 @@ class UserTableColumnCreate(BaseModel):
 
     @model_validator(mode="after")
     def _check_options(self):
+        check_column_rules(self.data_type, self.is_unique, self.min_value, self.max_value)
         if self.data_type == "select":
             self.options = _options(self.options or [])
         elif self.options is not None:
@@ -55,6 +74,17 @@ class UserTableColumnUpdate(BaseModel):
     options: Optional[list[str]] = None
     position: Optional[int] = Field(default=None, ge=0, le=1000)
     formula: Optional[str] = Field(default=None, max_length=500, description="Только у колонки типа formula")
+
+    is_unique: Optional[bool] = None
+    min_value: Optional[float] = Field(default=None, ge=-_LIMIT, le=_LIMIT)  # null убирает границу
+    max_value: Optional[float] = Field(default=None, ge=-_LIMIT, le=_LIMIT)
+
+    @field_validator("is_unique")
+    @classmethod
+    def _u(cls, v):
+        if v is None:
+            raise ValueError("Значение нельзя очистить")
+        return v
 
     @field_validator("formula")
     @classmethod
@@ -95,6 +125,9 @@ class UserTableColumnSchema(BaseModel):
     formula: Optional[str] = Field(
         None, description="Для типа formula: формула с названиями колонок, как её вводил пользователь"
     )
+    is_unique: bool = False
+    min_value: Optional[float] = None
+    max_value: Optional[float] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -254,3 +287,16 @@ class UserTableMemberSchema(BaseModel):
     user_id: int
     username: Optional[str] = None
     can_edit: bool = True
+
+
+class DuplicateGroup(BaseModel):
+    values: dict[str, Any] = Field(..., description="Значения выбранных колонок (как в первой строке группы)")
+    row_ids: list[int]
+
+
+class DuplicatesReport(BaseModel):
+    columns: list[str]
+    groups: list[DuplicateGroup]
+    total_groups: int
+    total_rows: int = Field(..., description="Сколько строк входит во все группы")
+    truncated: bool = False

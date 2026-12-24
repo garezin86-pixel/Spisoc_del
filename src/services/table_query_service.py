@@ -139,6 +139,7 @@ class TableQueryService:
                     ops=list(OPS_BY_TYPE[c.type]) if c.filterable else [],  # type: ignore[arg-type]
                     options=list(c.options) if c.options else None,
                     groupable=c.groupable,
+                    formula=c.formula,
                 )
                 for c in columns.values()
             ],

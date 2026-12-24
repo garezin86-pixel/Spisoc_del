@@ -54,6 +54,7 @@ from src.schemas.user_table_import import (
 from src.services import user_custom_table_row_service as row_limits
 from src.services import user_custom_table_service as table_limits
 from src.services.client_import_service import ClientImportError, _cell_text, _parse_date, read_table
+from src.services.column_rules import normalize, range_error
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.value_coercion import MAX_NUMBER, MAX_TEXT_LENGTH
 
@@ -281,6 +282,47 @@ class UserTableImportService:
             valid.append((number, values))
         return valid, errors, warnings
 
+    async def _apply_column_rules(
+        self,
+        table_id: int,
+        columns: dict,
+        targets: list[_Target],
+        valid: list[tuple[int, list[Any]]],
+        errors: list[ImportIssue],
+        warnings: list[ImportIssue],
+    ) -> list[tuple[int, list[Any]]]:
+        """Диапазон и запрет повторов: нарушающее значение остаётся пустым, в отчёте — предупреждение."""
+        checked = [columns[t.key] for t in targets]
+        await self.row_repo.lock_columns([c.id for c in checked if c.is_unique])
+        taken: dict[int, set] = {}
+        for column in checked:
+            if column.is_unique:
+                attr = CELL_VALUE_COLUMN_BY_TYPE[column.data_type]
+                found = await self.row_repo.column_values(table_id, column.id, attr)
+                taken[column.id] = {normalize(value) for _row, value in found}
+        result = []
+        for number, values in valid:
+            for i, column in enumerate(checked):
+                value = values[i]
+                if value is None:
+                    continue
+                problem = (
+                    range_error(column.min_value, column.max_value, value) if column.data_type == "number" else None
+                )
+                if problem is None and column.is_unique:
+                    if normalize(value) in taken[column.id]:
+                        problem = "такое значение уже есть"
+                    else:
+                        taken[column.id].add(normalize(value))
+                if problem:
+                    warnings.append(ImportIssue(row=number, message=f"«{column.name}»: {problem}"))
+                    values[i] = None
+            if all(v is None for v in values):
+                errors.append(ImportIssue(row=number, message="в строке не осталось ни одного значения — пропущена"))
+                continue
+            result.append((number, values))
+        return result
+
     @staticmethod
     def _preview(valid: list[tuple[int, list[Any]]], targets: list[_Target]) -> list[ImportPreviewRow]:
         return [
@@ -378,6 +420,7 @@ class UserTableImportService:
 
         _require_cells_limit(len(rows), len(targets))
         valid, errors, warnings = self._parse_rows(rows, targets)
+        valid = await self._apply_column_rules(table.id, columns, targets, valid, errors, warnings)
         report = TableImportReport(
             dry_run=dry_run,
             total_rows=len(rows),

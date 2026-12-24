@@ -213,3 +213,18 @@ export function pasteCells(token, source, { rows, dryRun }) {
         path: `/tables/${encodeURIComponent(source)}/paste`, method: "POST", token, body: { rows, dry_run: Boolean(dryRun) },
     });
 }
+
+/** Группы строк с одинаковыми значениями в колонках `keys`. */
+export function findDuplicates(token, tableId, keys) {
+    const params = new URLSearchParams({ columns: keys.join(",") });
+    return apiRequest({ path: `/user-custom-tables/${tableId}/duplicates?${params}`, token });
+}
+
+/** Общие правила условного форматирования: { source, can_edit, rules }. */
+export function getSharedRules(token, source) {
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/rules`, token });
+}
+
+export function setSharedRules(token, source, rules) {
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/rules`, method: "PUT", token, body: { rules } });
+}

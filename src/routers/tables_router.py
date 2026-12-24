@@ -37,6 +37,8 @@ from src.schemas.tables import (
     TableMetaSchema,
     TableReportSchema,
     TableRowsSchema,
+    TableRules,
+    TableRulesResult,
     TableSort,
     TableTotalsSchema,
 )
@@ -57,6 +59,7 @@ from src.services.table_cell_service import TableCellService
 from src.services.table_fill_service import TableFillService
 from src.services.table_history_service import TableHistoryService
 from src.services.table_query_service import TableQueryService
+from src.services.table_rule_service import TableRuleService
 from src.services.user_custom_table_row_service import UserCustomTableRowService
 from src.services.user_custom_table_service import UserCustomTableService
 
@@ -87,6 +90,10 @@ def get_history_service(session: SessionDep) -> TableHistoryService:
 def get_fill_service(session: SessionDep) -> TableFillService:
     repo = TableRepository(session)
     return TableFillService(repo, TableQueryService(repo))
+
+
+def get_rule_service(session: SessionDep) -> TableRuleService:
+    return TableRuleService(get_fill_service(session))
 
 
 def get_cell_service(session: SessionDep) -> TableCellService:
@@ -424,3 +431,28 @@ async def set_fills(
     current_user: UserModel = Depends(get_current_user),
 ):
     return await service.set_fills(source, data, current_user)
+
+
+@router.get("/{source}/rules", response_model=TableRulesResult, summary="Общие правила форматирования")
+async def get_rules(
+    source: str,
+    service: TableRuleService = Depends(get_rule_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await service.get_rules(source, current_user)
+
+
+@router.put(
+    "/{source}/rules",
+    response_model=TableRulesResult,
+    summary="Сохранить общие правила форматирования",
+    description="Заменяет список целиком (до 20 правил). Права как у заливки ячеек.",
+    responses={403: {"description": "Нет права"}, 404: {"description": "Источник не найден"}},
+)
+async def set_rules(
+    source: str,
+    data: TableRules,
+    service: TableRuleService = Depends(get_rule_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await service.set_rules(source, data, current_user)

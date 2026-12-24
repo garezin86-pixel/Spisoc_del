@@ -25,6 +25,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    false,
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -100,6 +101,10 @@ class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # Только для типа formula: формула в каноническом виде, ссылки — ключи колонок `{c12}` (services/table_formula.py)
     formula: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    # Проверка данных: запрет повторов и (только для чисел) допустимый диапазон
+    is_unique: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    min_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    max_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

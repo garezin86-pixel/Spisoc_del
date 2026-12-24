@@ -7,7 +7,8 @@ import {
 } from "./tablesApi";
 import {
     COLUMN_TYPES_WITH_FORMULA, FORMULA_HINT, MAX_MEMBERS, addableUsers, columnsPayload, membersPayload, moveColumnRequests,
-    newColumnDraft, optionsText, parseOptions, referencableColumns, typeLabel, validateColumns, validateTableName,
+    UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
+    validateTableName,
 } from "./userTables";
 
 const TABS = [["general", "Общее"], ["columns", "Колонки"], ["members", "Участники"]];
@@ -18,17 +19,24 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
     const [options, setOptions] = useState(optionsText(column.options));
     const [formula, setFormula] = useState(column.formula ?? "");
     useEffect(() => { setName(column.name); setOptions(optionsText(column.options)); setFormula(column.formula ?? ""); }, [column.name, column.options, column.formula]);
+    const [rules, setRules] = useState(() => rulesDraft(column));
+    useEffect(() => { setRules(rulesDraft(column)); }, [column.is_unique, column.min_value, column.max_value]);
+    // у своих полей CRM (CustomFieldsModal) этих настроек нет: признак — поле is_unique в ответе сервера
+    const hasRules = column.is_unique !== undefined && UNIQUE_TYPES.includes(column.data_type);
+    const checked = hasRules ? rulesPatch(column, rules) : { patch: {} };
 
     const isSelect = column.data_type === "select";
     const isFormula = column.data_type === "formula";
     const parsed = parseOptions(options);
     const formulaChanged = isFormula && formula.trim() !== (column.formula ?? "");
-    const dirty = name.trim() !== column.name || (isSelect && JSON.stringify(parsed) !== JSON.stringify(column.options ?? [])) || formulaChanged;
+    const dirty = name.trim() !== column.name || (isSelect && JSON.stringify(parsed) !== JSON.stringify(column.options ?? [])) || formulaChanged
+        || Boolean(checked.error) || Object.keys(checked.patch).length > 0;
     const save = () => {
         const patch = {};
         if (name.trim() !== column.name) patch.name = name.trim();
         if (isSelect && JSON.stringify(parsed) !== JSON.stringify(column.options ?? [])) patch.options = parsed;
         if (formulaChanged) patch.formula = formula.trim();
+        Object.assign(patch, checked.patch);
         onSave(column, patch);
     };
 
@@ -49,6 +57,22 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
                     placeholder="Значения: по одному в строке" value={options} onChange={e => setOptions(e.target.value)}
                 />
             )}
+            {hasRules && (
+                <div className="tbl-rule-row">
+                    <label className="tbl-hint">
+                        <input type="checkbox" checked={rules.unique} disabled={busy} onChange={e => setRules(r => ({ ...r, unique: e.target.checked }))} />
+                        {" "}Запретить повторы
+                    </label>
+                    {column.data_type === "number" && [["min", "от"], ["max", "до"]].map(([key, label]) => (
+                        <input
+                            key={key} className="form-input" inputMode="decimal" placeholder={label} value={rules[key]} disabled={busy}
+                            aria-label={`Допустимое значение ${label} в колонке «${column.name}»`} style={{ maxWidth: 110 }}
+                            onChange={e => setRules(r => ({ ...r, [key]: e.target.value }))}
+                        />
+                    ))}
+                    {checked.error && <span className="tbl-hint" role="alert">{checked.error}</span>}
+                </div>
+            )}
             {isFormula && (
                 <div className="tbl-formula-edit">
                     <input
@@ -58,7 +82,7 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
                     <div className="tbl-hint">{FORMULA_HINT}</div>
                 </div>
             )}
-            {dirty && <div><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={save}>{saveLabel}</button></div>}
+            {dirty && <div><button type="button" className="btn btn-primary btn-sm" disabled={busy || Boolean(checked.error)} onClick={save}>{saveLabel}</button></div>}
         </div>
     );
 }
