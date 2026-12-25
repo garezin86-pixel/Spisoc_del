@@ -41,6 +41,9 @@ def get_engine():
     global _engine
     _ensure_tenant_autofill()
     if _engine is None:
+        if not DATABASE_URL:
+            raise RuntimeError("DATABASE_URL is not configured")
+
         _engine = create_async_engine(
             DATABASE_URL,
             echo=False,
@@ -69,7 +72,8 @@ def get_platform_session_maker():
     """Фабрика сессий для ПЛАТФОРМЕННЫХ путей: планировщик, рассылки, SQLAdmin, вход, проверка токена.
 
     Такие сессии осознанно не привязаны к одной компании (tenant_scope: info["platform"]) и в режиме strict не падают.
-    Если же в контексте (бот) или в сессии задан workspace, фильтр по нему действует как обычно."""
+    Если же в контексте (бот) или в сессии задан workspace, фильтр по нему действует как обычно.
+    """
     global _platform_session
     if _platform_session is None:
         _platform_session = async_sessionmaker(
@@ -99,7 +103,8 @@ async def get_platform_session(session: SessionDep):
     """Сессия для публичных маршрутов без пользователя (вход, регистрация, refresh, приглашение, аватар, календарь).
 
     Компания определяется только из найденной записи, поэтому до этого запросы платформенные: в strict они не падают.
-    Как только маршрут привяжет сессию к workspace (set_session_workspace), фильтр действует как обычно."""
+    Как только маршрут привяжет сессию к workspace (set_session_workspace), фильтр действует как обычно.
+    """
     from src.db.tenant_scope import mark_session_platform
 
     mark_session_platform(session)

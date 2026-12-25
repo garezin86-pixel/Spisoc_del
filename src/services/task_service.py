@@ -1,5 +1,7 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Protocol, cast
+from functools import partial
+from typing import Awaitable, Callable, Protocol, cast
 
 import structlog
 from dateutil.relativedelta import relativedelta
@@ -88,6 +90,16 @@ class TaskService:
         self.tag_repo = tag_repo
         self.session = session
 
+    # Список отложенных уведомлений: вызывающий, который может откатить транзакцию (вставка в таблицу), ставит его
+    # и выполняет после коммита. None — уведомлять сразу, как раньше.
+    deferred: list[Callable[[], Awaitable[None]]] | None = None
+
+    async def _side_effect(self, effect: Callable[[], Awaitable[None]]) -> None:
+        if self.deferred is None:
+            await effect()
+        else:
+            self.deferred.append(effect)
+
     async def add_task(self, data: SpisokAddSchema, current_user: UserModel) -> SpisokModel:
         """Создаёт задачу и запускает уведомление исполнителю.
 
@@ -150,8 +162,6 @@ class TaskService:
         )
 
         if self.session is not None:
-            import asyncio
-
             asyncio.create_task(notify_task_assigned(task.id))
         tasks_created.inc()
         return task
@@ -245,9 +255,7 @@ class TaskService:
         )
 
         if self.session is not None:
-            import asyncio
-
-            asyncio.create_task(notify_task_assigned(next_task.id))
+            await self._side_effect(partial(self._notify_later, next_task.id))
 
         return next_task
 
@@ -434,8 +442,7 @@ class TaskService:
             changed_fields=list(update_data.keys()),
         )
         if "status" in update_data and update_data["status"] == TaskStatus.done and was_status != TaskStatus.done:
-            tasks_completed.inc()
-            await self._notify_task_done(updated_task, current_user)
+            await self._side_effect(partial(self._completed, updated_task, current_user))
             await self._spawn_next_recurrence(updated_task)
         return updated_task
 
@@ -591,6 +598,14 @@ class TaskService:
             "a_done": authored.done or 0,
         }
 
+    async def _completed(self, task: SpisokModel, executor: UserModel) -> None:
+        tasks_completed.inc()
+        await self._notify_task_done(task, executor)
+
+    @staticmethod
+    async def _notify_later(task_id: int) -> None:
+        asyncio.create_task(notify_task_assigned(task_id))
+
     @staticmethod
     async def _notify_task_done(task, executor):
         """Уведомляет автора задачи о её выполнении.
@@ -740,8 +755,7 @@ class TaskService:
             user_id=current_user.id,
         )
         if new_status == TaskStatus.done and old_status != TaskStatus.done:
-            tasks_completed.inc()
-            await self._notify_task_done(updated_task, current_user)
+            await self._side_effect(partial(self._completed, updated_task, current_user))
             await self._spawn_next_recurrence(updated_task)
         return updated_task
 

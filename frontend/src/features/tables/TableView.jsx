@@ -54,7 +54,7 @@ const without = (map, key) => {
 // bus — шина событий `rows_changed` (живая синхронизация, этап 7.4); без неё таблица обновляется только вручную.
 // Для своих таблиц (`uct_<id>`): «+ строка», импорт, настройки и удаление строк по правам таблицы (этап 7.5);
 // onSourcesChanged — таблицу переименовали или изменили доступ, onTableDeleted — удалили.
-export function TableView({ token, source, canManage = false, bus = null, onSourcesChanged, onTableDeleted }) {
+export function TableView({ token, source, canManage = false, bus = null, onSourcesChanged, onTableDeleted, onOpenTask }) {
     const [meta, setMeta] = useState(null);
     const [metaError, setMetaError] = useState(null);
     const [keys, setKeys] = useState([]);
@@ -754,7 +754,9 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 <DataGrid
                     columns={columns} items={data.items} sort={sort} onSort={changeSort} loading={loading}
                     editable={editable} onEdit={handleEdit} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
-                    onEditingChange={handleEditingChange} onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
+                    onEditingChange={handleEditingChange}
+                    onOpenRow={source === "tasks" && onOpenTask && keys.includes("title") ? row => onOpenTask(row.title) : undefined}
+                    onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
                     onDuplicateRow={isUserTable && actions.addRow && actions.deleteRows ? copyRow : undefined}
                     onPasteText={(rect, text) => startBulk(rect, parseClipboard(text))}
                     onClearRange={rect => startBulk(rect, clearMatrix(rect), "очистка диапазона")}

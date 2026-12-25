@@ -59,7 +59,7 @@ export function CellEditor({ column, value, users, initialText, onCommit, onCanc
         input = (
             <input
                 ref={focus} className="tbl-editor" aria-label={column.label} value={draft}
-                type={kind === "date" ? "date" : "text"} inputMode={kind === "number" ? "decimal" : kind === "id" ? "numeric" : undefined}
+                type={kind === "date" ? "date" : kind === "datetime" ? "datetime-local" : "text"} inputMode={kind === "number" ? "decimal" : kind === "id" ? "numeric" : undefined}
                 onChange={e => { setDraft(e.target.value); setError(null); }}
                 onKeyDown={onKeyDown} onBlur={() => commit(draft, "blur")}
             />

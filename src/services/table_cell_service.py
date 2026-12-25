@@ -56,6 +56,7 @@ from src.services.deal_service import DealService
 from src.services.row_version import require_current_version
 from src.services.table_query_service import TableQueryService
 from src.services.table_registry import ColumnDef, parse_user_table_source_key
+from src.services.table_task_writer import TableTaskWriter
 from src.services.user_custom_table_row_service import UserCustomTableRowService
 
 logger = structlog.get_logger()
@@ -64,7 +65,13 @@ _CUSTOM_ENTITY_BY_SOURCE = {"clients": "client", "deals": "deal"}
 
 # Код ошибки вставки по статусу сервиса. Ошибка строки целиком (нет строки, её уже изменили) относится ко всем её
 # ячейкам.
-_PASTE_CODES: dict[int, PasteCode] = {403: "forbidden", 404: "not_found", 409: "conflict", 422: "invalid"}
+_PASTE_CODES: dict[int, PasteCode] = {
+    400: "invalid",
+    403: "forbidden",
+    404: "not_found",
+    409: "conflict",
+    422: "invalid",
+}
 _PASTE_WHOLE_ROW = (404, 409)
 
 
@@ -101,6 +108,7 @@ class TableCellService:
         self.field_service = field_service
         self.field_repo = field_repo
         self.row_service = row_service
+        self.tasks = TableTaskWriter(session)
 
     async def _lock(self, model: type[ClientModel] | type[DealModel], row_id: int, what: str):
         """Живая запись под блокировкой до конца транзакции (своя компания — через tenant_scope)."""
@@ -126,6 +134,8 @@ class TableCellService:
         _, columns = await self.query_service.resolve(source_key, user)
         column = self._editable_column(columns, data.field)
         await self._apply(source_key, row_id, column, data, user)
+        await self.session.commit()  # правка без изменений ничего не коммитит сама: снять блокировку строки
+        await self.tasks.flush_effects()
         await logger.ainfo("table_cell_updated", source=source_key, row_id=row_id, field=column.key, user_id=user.id)
         result = await self._result(source_key, row_id, column, user)
         return result.model_copy(update={"warnings": list(self.row_service.warnings)})
@@ -133,7 +143,9 @@ class TableCellService:
     async def _apply(self, source_key: str, row_id: int, column: ColumnDef, data: CellUpdate, user: UserModel) -> None:
         """Записать значение ячейки через сервис её вида (права, проверки, версия, аудит — как в карточке)."""
         table_id = parse_user_table_source_key(source_key)
-        if table_id is not None:
+        if source_key == "tasks":
+            await self.tasks.apply(row_id, column, data.value, data.version, user)
+        elif table_id is not None:
             await self._update_user_table_cell(table_id, row_id, column, data, user)
         elif column.key.startswith("cf_"):
             await self._update_custom_field(source_key, row_id, column, data, user)
@@ -172,12 +184,15 @@ class TableCellService:
                     errors.extend(await self._paste_row(source_key, columns, row, user))
         except BaseException:
             await self.session.rollback()
+            self.tasks.discard()
             raise
         cells = sum(len(r.values) for r in data.rows)
         if errors or data.dry_run:
             await self.session.rollback()
+            self.tasks.discard()
         else:
             await self.session.commit()
+            await self.tasks.flush_effects()
         applied = not errors and not data.dry_run
         await logger.ainfo(
             "table_pasted",

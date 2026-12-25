@@ -12,7 +12,7 @@ const USER_TABLE_PREFIX = "uct_";
 // Раздел «Таблицы»: слева список источников (клиенты, сделки, оборудование, свои таблицы), справа выбранная таблица.
 // bus — шина событий `rows_changed`: список таблиц обновляется, когда таблицу создали, удалили, переименовали или
 // изменили доступ; обновление открытой таблицы ведёт сам TableView.
-export function TablesTab({ token, canManage = false, bus = null }) {
+export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) {
     const [sources, setSources] = useState(null);
     const [error, setError] = useState(null);
     const [source, setSource] = useState(() => loadLastSource());
@@ -98,6 +98,7 @@ export function TablesTab({ token, canManage = false, bus = null }) {
                 <section className="tbl-main" aria-label={current?.label ?? "Таблица"}>
                     {current ? <TableView
                         key={current.key} token={token} source={current.key} canManage={canManage} bus={bus}
+                        onOpenTask={onOpenTask}
                         onSourcesChanged={() => loadSources(true)} onTableDeleted={() => loadSources(true)}
                     /> : <div className="empty-state"><p>Нет доступных таблиц.</p></div>}
                 </section>

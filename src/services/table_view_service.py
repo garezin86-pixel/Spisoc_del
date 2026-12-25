@@ -24,7 +24,7 @@ from src.repositories.table_view_repository import TableViewRepository
 from src.schemas.table_view import TableViewCreate, TableViewSchema, TableViewUpdate
 from src.schemas.tables import FilterSpec, TableSort
 from src.services.table_query_service import TableQueryService
-from src.services.table_view_presets import PRESETS
+from src.services.table_view_presets import ME, PRESETS
 
 _FILTERS: TypeAdapter[FilterSpec] = TypeAdapter(FilterSpec)
 
@@ -114,7 +114,9 @@ class TableViewService:
                 visibility="shared",
                 can_edit=False,
                 columns=list(p.columns),
-                filters=_FILTERS.validate_python(list(p.filters)),
+                filters=_FILTERS.validate_python(
+                    [{**f, "value": user.id} if f.get("value") == ME else f for f in p.filters]
+                ),
                 sort=[TableSort.model_validate(s) for s in p.sort],
             )
             for p in PRESETS

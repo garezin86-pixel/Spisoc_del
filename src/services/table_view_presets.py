@@ -9,6 +9,8 @@
 
 from dataclasses import dataclass, field
 
+ME = "$me"  # подставляется id пользователя, открывшего список видов
+
 
 @dataclass(frozen=True)
 class PresetView:
@@ -56,5 +58,37 @@ PRESETS: tuple[PresetView, ...] = (
         columns=("owner_name", "client_name", "name", "price", "currency", "closed_at"),
         filters=({"field": "stage_kind", "op": "eq", "value": "won"},),
         sort=({"field": "owner_name", "direction": "asc"}, {"field": "client_name", "direction": "asc"}),
+    ),
+    PresetView(
+        slug="my_tasks",
+        name="Мои задачи",
+        source="tasks",
+        columns=("title", "status", "priority", "user_name", "project_name", "deadline"),
+        filters=({"field": "user_id", "op": "eq", "value": ME}, {"field": "status", "op": "ne", "value": "Готово"}),
+        sort=({"field": "deadline", "direction": "asc"},),
+    ),
+    PresetView(
+        slug="overdue_tasks",
+        name="Просроченные",
+        source="tasks",
+        columns=("title", "status", "priority", "user_name", "project_name", "deadline"),
+        filters=({"field": "overdue", "op": "eq", "value": True},),
+        sort=({"field": "deadline", "direction": "asc"},),
+    ),
+    PresetView(
+        slug="tasks_by_project",
+        name="Задачи по проектам",
+        source="tasks",
+        columns=("title", "status", "priority", "user_name", "project_name", "deadline"),
+        filters=({"field": "status", "op": "ne", "value": "Готово"},),
+        sort=({"field": "project_name", "direction": "asc"}, {"field": "deadline", "direction": "asc"}),
+    ),
+    PresetView(
+        slug="tasks_by_user",
+        name="Задачи по сотрудникам",
+        source="tasks",
+        columns=("title", "status", "priority", "user_name", "project_name", "deadline"),
+        filters=({"field": "status", "op": "ne", "value": "Готово"},),
+        sort=({"field": "user_name", "direction": "asc"}, {"field": "deadline", "direction": "asc"}),
     ),
 )

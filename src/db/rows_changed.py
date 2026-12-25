@@ -85,6 +85,7 @@ def _models() -> dict[str, Any]:
         from src.models.custom_field import CustomFieldModel
         from src.models.deal import DealModel, PipelineModel, StageModel
         from src.models.deal_item import DealItemModel
+        from src.models.task import SpisokModel
         from src.models.user_custom_table import (
             UserCustomTableColumnModel,
             UserCustomTableMemberModel,
@@ -94,6 +95,7 @@ def _models() -> dict[str, Any]:
 
         _rules_cache = {
             "client": ClientModel,
+            "task": SpisokModel,
             "deal": DealModel,
             "stage": (StageModel, PipelineModel),
             "item": DealItemModel,
@@ -124,6 +126,8 @@ def _visit(pending: _WorkspacePending, obj: Any, state: str) -> None:
         pending.touch("deals", obj.id)
         if state == "deleted" or (state == "dirty" and _changed(obj, _DEAL_DISPLAY)):
             pending.touch("deal_items", reload=True)
+    elif isinstance(obj, m["task"]):
+        pending.touch("tasks", obj.id)  # в событии только номера: что видно, решает запрос строк
     elif isinstance(obj, m["item"]):
         pending.touch("deal_items", obj.id)
     elif isinstance(obj, m["stage"]):

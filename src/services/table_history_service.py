@@ -27,12 +27,14 @@ from src.models.client import ClientModel
 from src.models.custom_field import VALUE_COLUMN_BY_TYPE, CustomFieldModel
 from src.models.deal import DealModel
 from src.models.deal_item import DealItemModel
+from src.models.task import SpisokModel
 from src.models.user import UserModel, UserRole
 from src.models.user_custom_table import (
     CELL_VALUE_COLUMN_BY_TYPE,
     UserCustomTableCellModel,
 )
 from src.schemas.tables import CellHistory, CellHistoryItem
+from src.services import table_tasks_source
 from src.services.table_query_service import TableQueryService
 from src.services.table_registry import parse_user_table_source_key
 from src.services.user_custom_table_row_service import UserCustomTableRowService
@@ -43,7 +45,7 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 _SCAN = 500  # сколько последних записей аудита записи просматриваем, выбирая изменения нужного поля
 
-_CRM_MODELS = {"clients": ClientModel, "deals": DealModel, "deal_items": DealItemModel}
+_CRM_MODELS = {"clients": ClientModel, "deals": DealModel, "deal_items": DealItemModel, "tasks": SpisokModel}
 _LINK_TYPES = {"client", "deal", "user"}
 
 
@@ -182,12 +184,20 @@ class TableHistoryService:
         model = _CRM_MODELS.get(source_key)
         if model is None or column.linked or field not in sa_inspect(model).columns.keys():
             return CellHistory(**base, supported=False, reason=unsupported, items=[])
+        visible = table_tasks_source.visibility(user) if source_key == "tasks" else []
         exists = (
-            await self.session.execute(select(model.id).where(model.id == row_id, model.not_deleted_filter()))
+            await self.session.execute(select(model.id).where(model.id == row_id, model.not_deleted_filter(), *visible))
         ).first()
         if exists is None:
             raise HTTPException(404, "Строка не найдена")
-        return await self._build(base, model.__tablename__, row_id, field, column.type, user, limit)
+        history = await self._build(base, model.__tablename__, row_id, field, column.type, user, limit)
+        if source_key == "tasks" and field in table_tasks_source.ENUM_BY_LABEL:
+            names = {value.value: label for label, value in table_tasks_source.ENUM_BY_LABEL[field].items()}
+            history.items = [
+                item.model_copy(update={k: names.get(getattr(item, k), getattr(item, k)) for k in ("old", "new")})
+                for item in history.items
+            ]
+        return history
 
     # ── записи аудита ────────────────────────────────────────────────────────
     async def _build(

@@ -49,7 +49,7 @@ async def test_sources_and_meta(client, world):
     _, _, logins = world
     h = await _headers(client, logins, "other")  # читать может и обычный пользователь
     sources = (await client.get("/api/tables", headers=h)).json()
-    assert {s["key"] for s in sources} == {"clients", "deals", "deal_items"}
+    assert {s["key"] for s in sources} == {"clients", "deals", "deal_items", "tasks"}
 
     meta = (await client.get("/api/tables/deals/meta", headers=h)).json()
     cols = {c["key"]: c for c in meta["columns"]}

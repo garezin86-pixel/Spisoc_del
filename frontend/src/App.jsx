@@ -1425,7 +1425,10 @@ function App() {
                     {/* ── TABLES TAB (Smart Tables: клиенты, сделки, оборудование и свои таблицы) ── */}
                     {tab === "tables" && (
                         <div>
-                            <TablesTab token={token} canManage={canManage} bus={tablesBusRef.current} />
+                            <TablesTab
+                                token={token} canManage={canManage} bus={tablesBusRef.current}
+                                onOpenTask={(title) => { setTab("tasks"); setSearchQuery(title); }}
+                            />
                         </div>
                     )}
                     {/* ── CALENDAR TAB (визуальный календарь дедлайнов) ── */}

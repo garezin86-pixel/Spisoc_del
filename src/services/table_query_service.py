@@ -113,6 +113,8 @@ class TableQueryService:
         static = SOURCES.get(source_key)
         if static is None:
             raise HTTPException(404, "Источник таблицы не найден")
+        if static.for_user is not None:
+            static = static.for_user(static, current_user)
         return static, await self._columns(static, current_user.workspace_id)
 
     async def _columns(self, source: SourceDef, workspace_id: int) -> dict[str, ColumnDef]:
@@ -289,7 +291,11 @@ class TableQueryService:
                 raise _bad(f"Неизвестная колонка «{item.field}»")
             if not col.sortable:
                 raise _bad(f"По колонке «{col.key}» нельзя сортировать")
-            expr = func.lower(col.expr) if col.type == "text" else col.expr
+            expr = (
+                func.lower((col.sort_expr if col.sort_expr is not None else col.expr))
+                if col.type == "text"
+                else (col.sort_expr if col.sort_expr is not None else col.expr)
+            )
             clause = expr.desc() if item.direction == "desc" else expr.asc()
             order.append(clause.nulls_last())
         # Стабильный порядок для постраничной выдачи

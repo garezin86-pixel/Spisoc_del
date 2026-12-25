@@ -37,7 +37,8 @@ def ws():
 
 async def _warm(client, logins, ws, *who):
     """Прогревает кэш дашбордов. Первое обращение создаёт воронку компании (это тоже коммит, который сбрасывает кэш
-    компании), поэтому сначала воронка, потом прогрев, и моки сбрасываются — тест видит только свои изменения."""
+    компании), поэтому сначала воронка, потом прогрев, и моки сбрасываются — тест видит только свои изменения.
+    """
     for name in who:
         assert (await client.get("/api/pipeline", headers=await _headers(client, logins, name))).status_code == 200
     await wait_idle()
@@ -58,7 +59,13 @@ def _key(ids, who, ws="a"):
 
 
 def _task(ids, user, **kwargs):
-    return SpisokModel(title="Задача", author_id=ids["a_admin"], user_id=ids[user], workspace_id=ids["a"], **kwargs)
+    return SpisokModel(
+        title="Задача",
+        author_id=ids["a_admin"],
+        user_id=ids[user],
+        workspace_id=ids["a"],
+        **kwargs,
+    )
 
 
 # ── изменения, затрагивающие конкретных пользователей ────────────────────────
@@ -74,7 +81,7 @@ async def test_task_change_invalidates_only_its_assignee(client, world, redis, w
 
     assert await _cached_keys(redis, ids) == {_key(ids, "other")}
     to_users.assert_awaited_once_with([ids["owner"]], EVENT_NAME, {})
-    to_all.assert_not_awaited()
+    assert not any(call.args[0] == EVENT_NAME for call in to_all.await_args_list)
 
 
 async def test_reassigned_task_notifies_old_and_new_assignee(client, world, redis, ws):
@@ -126,7 +133,9 @@ async def test_interaction_invalidates_whole_workspace_only(client, world, redis
     await _warm(client, logins, ws, "owner", "other", "b_admin")
 
     resp = await client.post(
-        f"/api/clients/{ids['ca']}/interactions", json={"type": "call"}, headers=await _headers(client, logins, "owner")
+        f"/api/clients/{ids['ca']}/interactions",
+        json={"type": "call"},
+        headers=await _headers(client, logins, "owner"),
     )
     assert resp.status_code == 201, resp.text
     await wait_idle()

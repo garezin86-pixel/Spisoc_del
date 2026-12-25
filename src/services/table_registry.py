@@ -14,6 +14,7 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Numeric, Select, case, cast, func, null, select
@@ -24,6 +25,7 @@ from src.models.custom_field import VALUE_COLUMN_BY_TYPE, CustomFieldModel, Cust
 from src.models.deal import SUPPORTED_CURRENCIES, DealModel, StageKind, StageModel
 from src.models.deal_item import DealItemModel
 from src.models.interaction import InteractionModel
+from src.models.task import SpisokModel
 from src.models.user import UserModel
 from src.models.user_custom_table import (
     CELL_VALUE_COLUMN_BY_TYPE,
@@ -33,6 +35,7 @@ from src.models.user_custom_table import (
     UserCustomTableModel,
     UserCustomTableRowModel,
 )
+from src.services import table_tasks_source as tasks_source
 from src.services.table_formula import display as formula_display
 from src.services.table_formula import to_sql
 
@@ -75,6 +78,7 @@ class ColumnDef:
     formula: str | None = None  # текст формулы с названиями колонок (для значка в заголовке)
     description: str | None = None
     required: bool = False
+    sort_expr: Any = None  # порядок сортировки, если он отличается от значения (статусы задач)
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,7 @@ class SourceDef:
         tuple[str, str], ...
     ] = ()  # порядок, если пользователь не задал сортировку: (колонка, asc|desc)
     custom_entities: tuple[CustomEntity, ...] = ()  # свои поля каких сущностей добавляются колонками
+    for_user: Callable[["SourceDef", UserModel], "SourceDef"] | None = None  # видимость зависит от пользователя
     measure: MeasureDef | None = None  # денежная сумма для итогов сводки (этап 9); None — только количество
 
 
@@ -345,6 +350,19 @@ def custom_columns(source: SourceDef, fields: Sequence[CustomFieldModel], worksp
     return columns
 
 
+_TASKS = SourceDef(
+    key="tasks",
+    label="Задачи",
+    model=SpisokModel,
+    columns=tasks_source.columns(ColumnDef, datetime.min),
+    default_columns=("title", "status", "priority", "user_name", "project_name", "deadline", "checklist"),
+    joins=tasks_source.joins,
+    extra_conditions=tasks_source.DENY_ALL,
+    default_sort=(("id", "desc"),),
+    for_user=lambda source, user: tasks_source.for_user(source, user, ColumnDef),
+)
+
+
 SOURCES: dict[str, SourceDef] = {
     "clients": SourceDef(
         key="clients",
@@ -389,6 +407,7 @@ SOURCES: dict[str, SourceDef] = {
         ),
         measure=MeasureDef("price", "currency"),
     ),
+    "tasks": _TASKS,
 }
 
 

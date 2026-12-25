@@ -1,7 +1,16 @@
 // Правка ячеек: что можно править, разбор введённого значения, сохранение с версией строки, очередь по строке,
 // навигация клавишами. Без React и без браузера — покрыто тестами (cellEdit.test.js).
 
-/** Какой редактор нужен колонке. null — колонку править нельзя (время, расчётные). */
+// Сервер может отдать время без пояса (это UTC): без «Z» браузер прочитал бы его как местное
+const toDate = value => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
+const pad = n => String(n).padStart(2, "0");
+const localInput = value => {
+    const d = toDate(value);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const ISO_TIME = /^\d{4}-\d\d-\d\dT/;
+
+/** Какой редактор нужен колонке. null — колонку править нельзя (расчётные, служебное время). */
 export function editorKind(column) {
     switch (column.type) {
         case "boolean": return "boolean";
@@ -12,6 +21,7 @@ export function editorKind(column) {
         case "client":
         case "deal": return "id";
         case "text": return "text";
+        case "datetime": return column.editable ? "datetime" : null;
         default: return null;
     }
 }
@@ -31,6 +41,7 @@ export function isCellEditable(column, { canManage = false, canEditRows = true }
 export function cellDraft(value, column) {
     if (value === null || value === undefined) return "";
     if (column.type === "number") return String(value).replace(".", ",");
+    if (column.type === "datetime") return localInput(String(value));
     return String(value);
 }
 
@@ -51,6 +62,14 @@ export function parseCellInput(column, raw) {
         if (!text) return { ok: true, value: null };
         return /^\d+$/.test(text) && Number(text) > 0 ? { ok: true, value: Number(text) } : { ok: false, error: "Нужен номер (id) записи" };
     }
+    if (kind === "datetime") {
+        if (!text) return { ok: true, value: null };
+        // из редактора приходит местное время, из вставки — возможно, готовое ISO
+        const date = ISO_TIME.test(text) ? new Date(text) : null;
+        return date && !Number.isNaN(date.getTime())
+            ? { ok: true, value: date.toISOString() }
+            : { ok: false, error: "Дата и время в формате ГГГГ-ММ-ДДTЧЧ:ММ" };
+    }
     if (kind === "date") {
         if (!text) return { ok: true, value: null };
         return /^\d{4}-\d{2}-\d{2}$/.test(text) ? { ok: true, value: text } : { ok: false, error: "Дата в формате ГГГГ-ММ-ДД" };
@@ -67,6 +86,9 @@ export function parseCellInput(column, raw) {
 export function sameValue(a, b) {
     const empty = v => v === null || v === undefined || v === "";
     if (empty(a) || empty(b)) return empty(a) && empty(b);
+    if (typeof a === "string" && typeof b === "string" && ISO_TIME.test(a) && ISO_TIME.test(b)) {
+        return toDate(a).getTime() === toDate(b).getTime();
+    }
     return a === b;
 }
 

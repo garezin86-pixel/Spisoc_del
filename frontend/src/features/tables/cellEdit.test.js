@@ -25,10 +25,11 @@ describe("какие ячейки можно править", () => {
         expect(isCellEditable(col("text"), { canEditRows: true })).toBe(true);
     });
 
-    it("время и неизвестные типы править нельзя, даже если сервер пометил колонку редактируемой", () => {
-        expect(isCellEditable(col("datetime"))).toBe(false);
+    it("служебное время и неизвестные типы править нельзя", () => {
+        expect(isCellEditable(col("datetime", { editable: false }))).toBe(false);
         expect(isCellEditable(col("strange"))).toBe(false);
-        expect(editorKind(col("datetime"))).toBeNull();
+        expect(editorKind(col("datetime", { editable: false }))).toBeNull();
+        expect(editorKind(col("datetime"))).toBe("datetime");
     });
 
     it("подбор редактора по типу", () => {
@@ -221,5 +222,14 @@ describe("навигация по ячейкам", () => {
         expect(selectionAfterCommit({ r: 1, c: 0 }, "shift-tab", 3, 4)).toEqual({ r: 0, c: 3 });
         expect(selectionAfterCommit({ r: 0, c: 0 }, "shift-tab", 3, 4)).toEqual({ r: 0, c: 0 });
         expect(selectionAfterCommit({ r: 1, c: 1 }, "blur", 3, 4)).toEqual({ r: 1, c: 1 });
+    });
+});
+
+describe("дата и время", () => {
+    it("время без пояса считается UTC и не меняется от открытия редактора", () => {
+        const stored = "2026-12-25T09:30:00";
+        const parsed = parseCellInput(col("datetime"), cellDraft(stored, col("datetime")));
+        expect(sameValue(stored, parsed.value)).toBe(true);
+        expect(parseCellInput(col("datetime"), "2026-11-21").ok).toBe(false);
     });
 });
