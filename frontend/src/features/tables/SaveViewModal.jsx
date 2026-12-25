@@ -6,8 +6,8 @@ import { definitionSummary, parseViewName } from "./views";
 
 // Сохранение вида (mode="create": новый вид с текущими колонками, фильтрами и сортировкой) и переименование
 // (mode="rename": название и, для admin и manager, видимость). Общие виды создают и делают общими admin и manager.
-export function SaveViewModal({ token, mode = "create", source, definition, view = null, canShare = false, onClose, onSaved }) {
-    const [name, setName] = useState(view?.name ?? "");
+export function SaveViewModal({ token, mode = "create", source, definition, view = null, initialName = "", canShare = false, onClose, onSaved }) {
+    const [name, setName] = useState(view?.name ?? initialName);
     const [visibility, setVisibility] = useState(view?.visibility ?? "private");
     const { busy, error, setError, run } = useRun();
     const rename = mode === "rename";

@@ -314,3 +314,22 @@ async def test_search_and_totals_in_user_table(client, world):
     assert totals["rows"] == 2
     assert totals["columns"][num_key]["sum"] == 12.5 and totals["columns"][num_key]["count"] == 2
     assert totals["columns"][num_key]["avg"] == 6.25
+
+
+async def test_groups_keep_currencies_apart_and_add_up(client, world):  # noqa: F811
+    h = await _headers(client, world[2], "a_admin")
+    ids = world[1]
+    stages = await _stage_ids(client, h)
+    for title, amount, currency in [("Г1", "100", "USD"), ("Г2", "50", "EUR"), ("Г3", "25", "USD")]:
+        await _add_deal(
+            world, stages["Новая"], ids["ca"], "a", "owner", title=title, amount=Decimal(amount), currency=currency
+        )
+    r = await client.get(f"{TABLES}/deals/groups", params={"group_by": "client_name", "columns": "amount"}, headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    total = {c["currency"]: c["sum"] for c in body["total"]["currencies"]["amount"]}
+    parts: dict = {}
+    for group in body["items"]:
+        for c in group["currencies"]["amount"]:
+            parts[c["currency"]] = parts.get(c["currency"], 0) + c["sum"]
+    assert total == parts == {"USD": 125, "EUR": 50}

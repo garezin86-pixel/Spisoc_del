@@ -23,6 +23,10 @@
 .tbl-group-nested { border: 1px solid rgba(127, 127, 127, .35); border-radius: 8px; padding: 6px 8px; }
 .tbl-group-active { border-color: #6c8cff; border-width: 2px; }
 .tbl-group-op { width: auto; max-width: 100%; }
+.tbl-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tbl-group-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tbl-group-head { text-align: left; white-space: normal; height: auto; }
+.tbl-group-body { padding-left: 16px; min-width: 0; }
 .tbl-chip { display: inline-flex; align-items: center; gap: 6px; }
 .tbl-chip-x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font: inherit; opacity: 0.7; }
 .tbl-chip-x:hover { opacity: 1; }

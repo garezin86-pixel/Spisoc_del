@@ -40,6 +40,7 @@ from src.schemas.tables import (
 from src.services.crm_export_service import MAX_EXPORT_ROWS
 from src.services.crm_export_service import PAGE as EXPORT_PAGE
 from src.services.table_filters import RELATIVE_OPS, day_start_utc, relative_range, structure_error, today_local
+from src.services.table_grouping import parse_levels, path_conditions
 from src.services.table_registry import (
     OPS_BY_TYPE,
     SOURCES,
@@ -365,6 +366,8 @@ class TableQueryService:
         page: int,
         size: int,
         search: str | None = None,
+        group_by: str | None = None,
+        group_path: list[Any] | None = None,
     ) -> TableRowsSchema:
         self._check_limits(filters, sorts)
         source, available = await self._resolve(source_key, current_user)
@@ -373,6 +376,9 @@ class TableQueryService:
         searched = self._search_condition(available, selected, search)
         if searched is not None:
             conditions.append(searched)
+        if group_by:  # строки одной группы
+            levels = parse_levels(available, group_by)
+            conditions.extend(path_conditions(levels, group_path or [], self._coerce_scalar))
         result = await self._page(source, available, selected, conditions, sorts, page, size)
         result.fills = await self._fills_for(source.key, selected, result.items)
         return result
@@ -413,20 +419,6 @@ class TableQueryService:
         total_rows = await self.repo.count(source.joins(select(func.count())).where(*conditions))
         measure_key = source.measure.key if source.measure else None
         currency_expr = available[source.measure.currency_key].expr if source.measure else None
-
-        def aggregates(expr: Any) -> list[Any]:
-            return [func.count(expr), func.sum(expr), func.avg(expr), func.min(expr), func.max(expr)]
-
-        def agg(values: Any) -> dict[str, Any]:
-            count, total, average, low, high = values
-            number = lambda v: None if v is None else float(v)  # noqa: E731
-            return {
-                "count": int(count or 0),
-                "sum": number(total),
-                "avg": number(average),
-                "min": number(low),
-                "max": number(high),
-            }
 
         plain = [c for c in numeric if c.key != measure_key]
         by_column: dict[str, TotalsAgg] = {}
@@ -631,6 +623,22 @@ class TableQueryService:
         for page in range(2, first.pages + 1):
             items.extend((await self._page(source, available, selected, conditions, sorts, page, EXPORT_PAGE)).items)
         return source, selected, items
+
+
+def aggregates(expr: Any) -> list[Any]:
+    return [func.count(expr), func.sum(expr), func.avg(expr), func.min(expr), func.max(expr)]
+
+
+def agg(values: Any) -> dict[str, Any]:
+    count, total, average, low, high = values
+    number = lambda v: None if v is None else float(v)  # noqa: E731
+    return {
+        "count": int(count or 0),
+        "sum": number(total),
+        "avg": number(average),
+        "min": number(low),
+        "max": number(high),
+    }
 
 
 def _group_label(value: Any) -> str | None:

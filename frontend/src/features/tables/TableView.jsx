@@ -16,18 +16,19 @@ import { RowFormModal } from "./RowFormModal";
 import { loadColumnAggregates, saveColumnAggregates, withColumnAggregate } from "./columnAggregates";
 import { loadRules, saveRules } from "./conditional";
 import { ReportView } from "./ReportView";
+import { GroupsView } from "./GroupsView";
 import { SaveViewModal } from "./SaveViewModal";
 import { TableSettingsModal } from "./TableSettingsModal";
 import { cellKey, createRowQueue, isCellEditable, parseCellInput, patchRow, sameValue, saveCell } from "./cellEdit";
 import { FLUSH_DELAY_MS, addEvent, emptyBatch, mergeRows, planRefresh, pruneToMeta } from "./liveSync";
 import {
-    addUserRow, deleteUserRow, duplicateUserRow, deleteView, getMeta, getRows, getSharedRules, getTotals, getUserTable, setSharedRules, listViews, pasteCells, patchCell, restoreUserRow, setFills, updateView,
+    addUserRow, deleteUserRow, duplicateUserRow, deleteView, getMeta, getRows, getSharedRules, getTotals, getUserTable, setSharedRules, listViews, setDefaultView, pasteCells, patchCell, restoreUserRow, setFills, updateView,
 } from "./tablesApi";
 import { parseClipboard } from "./clipboard";
 import { entityForSource } from "./customFields";
 import { clearMatrix, describeError, errorsByCell, fillDownMatrix, pasteSummary, planPaste } from "./paste";
 import { MODES, canExport, exportFallbackName, exportPath } from "./reports";
-import { NO_VIEW, applyViewToMeta, definitionOf, droppedNotice, isDirty } from "./views";
+import { NO_VIEW, applyViewToMeta, definitionOf, droppedNotice, emptyGrouping, isDirty, screenFromLayout, viewLayout } from "./views";
 import { ViewsBar } from "./ViewsBar";
 import { fieldsForCopy, fieldsForNewRow, lastPageAfterAdd, tableActions } from "./userTables";
 import {
@@ -70,6 +71,10 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [dialog, setDialog] = useState(null); // import | settings | fields | save-view | rename-view
     const [views, setViews] = useState([]); // готовые, общие и личные виды этой таблицы (этап 8)
     const [activeViewKey, setActiveViewKey] = useState(null);
+    const [grouping, setGrouping] = useState(emptyGrouping); // уровни и функция режима «Группы»
+    const [layoutBase, setLayoutBase] = useState(null); // оформление в момент открытия вида: с ним сравнивается «изменён»
+    const [copyOf, setCopyOf] = useState(null); // вид, который копируют
+    const startedRef = useRef(false); // стартовый вид открывается один раз
     const [viewNotice, setViewNotice] = useState(null);
     const [viewBusy, setViewBusy] = useState(false);
     const [mode, setMode] = useState(MODES.table); // table | report (сводка, этап 9)
@@ -248,7 +253,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         if (plan.meta) setMetaReloadKey(n => n + 1); // строки подтянутся после новых колонок
         else if (plan.rows) {
             // сводка на экране — перечитываем её, а страница строк обновится при возврате к таблице
-            if (modeRef.current === MODES.report) setReportKey(n => n + 1);
+            if (modeRef.current !== MODES.table) setReportKey(n => n + 1);
             else refreshRows({ force: plan.force });
         }
     }, [refreshRows]);
@@ -470,6 +475,10 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         }
     };
 
+    // хук стоит до ранних return; саму функцию назначает отрисовка ниже
+    const startRef = useRef(null);
+    useEffect(() => { startRef.current?.(); }, [meta, views, keys]);
+
     if (metaError) return <div className="alert" role="alert">{metaError}</div>;
     if (!meta) return <div className="tbl-status">Загрузка…</div>;
 
@@ -537,12 +546,24 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         setError(null);
         setActiveViewKey(null);
         setViewNotice(null);
+        setLayoutBase(null);
     };
 
     // Вид — набор колонок, фильтров и сортировки. Открытие вида не стирает сохранённый в браузере выбор колонок:
     // «Без вида» возвращает его. Убранное из таблицы (удалённое поле) в виде пропускается, об этом сообщается.
     const activeView = views.find(v => v.key === activeViewKey) ?? null;
-    const viewDirty = activeView ? isDirty(activeView, meta, { keys, filters, sort }) : false;
+    const screen = () => viewLayout({ keys, layout, columnAggs, mode, grouping });
+    const current = () => definitionOf({ keys, filters, sort, layout: screen() });
+    const viewDirty = activeView
+        ? isDirty(activeView, meta, { keys, filters, sort }) || (layoutBase !== null && JSON.stringify(screen()) !== layoutBase)
+        : false;
+    // Оформление вида не переписывает сохранённое в браузере: «Без вида» возвращает личные настройки
+    const applyScreen = next => {
+        setLayout(next.layout);
+        setColumnAggs(next.columnAggs);
+        setGrouping(next.grouping);
+        switchMode(next.mode);
+    };
     const selectView = key => {
         setError(null);
         setPage(1);
@@ -552,6 +573,8 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             setKeys(visibleColumnKeys(meta, loadColumnPrefs(source)));
             setFilters([]);
             setSort([]);
+            applyScreen({ layout: loadLayout(source), columnAggs: loadColumnAggregates(source), grouping: emptyGrouping(), mode: MODES.table });
+            setLayoutBase(null);
             return;
         }
         const view = views.find(v => v.key === key);
@@ -562,12 +585,24 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         setSort(applied.sort);
         setActiveViewKey(key);
         setViewNotice(droppedNotice(applied.dropped));
+        const saved = screenFromLayout(view.layout, meta);
+        if (saved) applyScreen(saved);
+        // вид без оформления (старый или готовый) оставляет экран как есть
+        setLayoutBase(JSON.stringify(viewLayout({ keys: applied.keys, mode, layout, columnAggs, grouping, ...saved })));
+    };
+    // Стартовый вид: когда загрузились колонки и виды и человек ещё ничего не менял. Ref — один раз на открытие.
+    startRef.current = () => {
+        if (startedRef.current || !meta || !views.length || !keys.length) return;
+        startedRef.current = true;
+        const start = views.find(v => v.is_default);
+        if (start && !activeViewKey && !countConditions(filters) && !sort.length) selectView(start.key);
     };
     const updateActiveView = async () => {
         setViewBusy(true);
         setActionError(null);
         try {
-            await updateView(token, activeView.id, definitionOf({ keys, filters, sort }));
+            await updateView(token, activeView.id, current());
+            setLayoutBase(JSON.stringify(screen()));
             await loadViews();
         } catch (e) {
             setActionError(e.message);
@@ -594,6 +629,19 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         await loadViews();
         setActiveViewKey(saved.key);
         setViewNotice(null);
+        setLayoutBase(JSON.stringify(screen()));
+    };
+    const toggleDefault = async () => {
+        setViewBusy(true);
+        setActionError(null);
+        try {
+            await setDefaultView(token, source, activeView.is_default ? null : activeView.key);
+            await loadViews();
+        } catch (e) {
+            setActionError(e.message);
+        } finally {
+            setViewBusy(false);
+        }
     };
     const changeFilters = next => { setFilters(next); setPage(1); };
     const clearFilters = () => { setFilters([]); setPage(1); };
@@ -626,6 +674,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 views={views} activeKey={activeViewKey} dirty={viewDirty} busy={viewBusy} onSelect={selectView}
                 onSaveAs={() => setDialog("save-view")} onRename={() => setDialog("rename-view")}
                 onUpdate={updateActiveView} onDelete={removeActiveView}
+                onCopy={() => { setCopyOf(activeView); setDialog("copy-view"); }} onToggleDefault={toggleDefault}
             />
             {viewNotice && (
                 <div className="tbl-hint tbl-view-notice">
@@ -633,7 +682,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 </div>
             )}
             <div className="tbl-toolbar">
-                {mode === MODES.table && (
+                {mode !== MODES.report && (
                     <input
                         type="search" className="form-input tbl-search" placeholder="Поиск по таблице" aria-label="Поиск по таблице"
                         maxLength={100} value={search} onChange={e => setSearch(e.target.value)}
@@ -661,6 +710,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     <div className="tbl-mode" role="group" aria-label="Режим показа">
                         <button type="button" className={`btn btn-sm ${mode === MODES.table ? "btn-primary" : "btn-ghost"}`} aria-pressed={mode === MODES.table} onClick={() => switchMode(MODES.table)}>Таблица</button>
                         <button type="button" className={`btn btn-sm ${mode === MODES.report ? "btn-primary" : "btn-ghost"}`} aria-pressed={mode === MODES.report} onClick={() => switchMode(MODES.report)}>Сводка</button>
+                        <button type="button" className={`btn btn-sm ${mode === MODES.groups ? "btn-primary" : "btn-ghost"}`} aria-pressed={mode === MODES.groups} onClick={() => switchMode(MODES.groups)}>Группы</button>
                     </div>
                     {mode === MODES.table && canExport({ source, canManage }) && (
                         <>
@@ -741,6 +791,13 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             )}
             {isUserTable && userTable && !canEditRows && <div className="tbl-hint">Эта таблица открыта только для чтения.</div>}
 
+            {mode === MODES.groups && (
+                <GroupsView
+                    token={token} source={source} meta={meta} columns={columns} keys={keys} filters={filters} sort={sort}
+                    search={searchQuery} refreshKey={`${reloadKey}:${reportKey}`} grouping={grouping} onGroupingChange={setGrouping}
+                />
+            )}
+
             {mode === MODES.report && (
                 <ReportView token={token} source={source} meta={meta} filters={filters} canManage={canManage} refreshKey={reportKey} />
             )}
@@ -805,10 +862,15 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     onErrors={markPasteErrors} onClose={closePaste} onDone={pasteDone}
                 />
             )}
-            {(dialog === "save-view" || dialog === "rename-view") && (
+            {(dialog === "save-view" || dialog === "rename-view" || dialog === "copy-view") && (
                 <SaveViewModal
                     token={token} mode={dialog === "rename-view" ? "rename" : "create"} source={source}
-                    definition={definitionOf({ keys, filters, sort })} view={dialog === "rename-view" ? activeView : null}
+                    // копия берёт то, что сохранено в виде, а не несохранённые правки на экране
+                    definition={dialog === "copy-view" && copyOf
+                        ? { columns: copyOf.columns, filters: copyOf.filters, sort: copyOf.sort, layout: copyOf.layout ?? null }
+                        : current()}
+                    initialName={dialog === "copy-view" && copyOf ? `${copyOf.name} (копия)`.slice(0, 100) : ""}
+                    view={dialog === "rename-view" ? activeView : null}
                     canShare={canManage} onClose={() => setDialog(null)} onSaved={viewSaved}
                 />
             )}

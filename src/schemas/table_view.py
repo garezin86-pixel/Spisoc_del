@@ -2,7 +2,7 @@
 """Схемы сохранённых видов таблиц (Smart Tables, этап 8)."""
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -26,6 +26,33 @@ def _unique_keys(keys: list[str]) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
+Aggregate = Literal["sum", "avg", "min", "max", "count"]
+
+
+class ViewGroupLevel(BaseModel):
+    key: str = Field(..., min_length=1, max_length=64)
+    bucket: Optional[Literal["day", "month", "year"]] = None
+
+
+class ViewLayout(BaseModel):
+    """Как вид выглядит. Порядок и скрытие колонок задаёт `columns`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    widths: dict[str, Annotated[int, Field(ge=60, le=800)]] = Field(default_factory=dict, max_length=MAX_VIEW_COLUMNS)
+    freeze: bool = False
+    aggregate: Aggregate = "sum"
+    column_aggregates: dict[str, Aggregate] = Field(default_factory=dict, max_length=MAX_VIEW_COLUMNS)
+    mode: Literal["table", "groups"] = "table"
+    group_by: list[ViewGroupLevel] = Field(default_factory=list, max_length=3)
+    group_fn: Aggregate = "sum"
+
+
+class TableViewDefault(BaseModel):
+    source: str = Field(..., min_length=1, max_length=64)
+    key: Optional[str] = Field(None, max_length=64, description="null — без стартового вида")
+
+
 class TableViewCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     source: str = Field(..., min_length=1, max_length=64, description="clients | deals | deal_items | uct_<id>")
@@ -39,6 +66,7 @@ class TableViewCreate(BaseModel):
     )
     filters: FilterSpec = Field(default_factory=list)
     sort: list[TableSort] = Field(default_factory=list, max_length=MAX_VIEW_SORTS)
+    layout: Optional[ViewLayout] = None
 
     @field_validator("name")
     @classmethod
@@ -61,6 +89,7 @@ class TableViewUpdate(BaseModel):
     columns: Optional[list[str]] = Field(default=None, max_length=MAX_VIEW_COLUMNS)
     filters: Optional[FilterSpec] = None
     sort: Optional[list[TableSort]] = Field(default=None, max_length=MAX_VIEW_SORTS)
+    layout: Optional[ViewLayout] = None  # null убирает оформление из вида
 
     @field_validator("name")
     @classmethod
@@ -99,6 +128,8 @@ class TableViewSchema(BaseModel):
     columns: list[str]
     filters: FilterSpec
     sort: list[TableSort]
+    layout: Optional[ViewLayout] = None
+    is_default: bool = Field(default=False, description="Стартовый вид текущего пользователя")
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

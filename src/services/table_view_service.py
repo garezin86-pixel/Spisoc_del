@@ -21,8 +21,15 @@ from pydantic import TypeAdapter
 from src.models.table_view import TableViewModel, TableViewVisibility
 from src.models.user import UserModel, UserRole
 from src.repositories.table_view_repository import TableViewRepository
-from src.schemas.table_view import TableViewCreate, TableViewSchema, TableViewUpdate
+from src.schemas.table_view import (
+    TableViewCreate,
+    TableViewDefault,
+    TableViewSchema,
+    TableViewUpdate,
+    ViewLayout,
+)
 from src.schemas.tables import FilterSpec, TableSort
+from src.services.table_grouping import parse_levels
 from src.services.table_query_service import TableQueryService
 from src.services.table_view_presets import ME, PRESETS
 
@@ -64,6 +71,7 @@ class TableViewService:
             columns=list(view.columns or []),
             filters=_FILTERS.validate_python(view.filters or []),
             sort=[TableSort.model_validate(s) for s in view.sort or []],
+            layout=None if view.layout is None else ViewLayout.model_validate(view.layout),
             created_at=view.created_at,
             updated_at=view.updated_at,
         )
@@ -74,6 +82,13 @@ class TableViewService:
     ) -> None:
         """Источник должен быть доступен пользователю (404), колонки, фильтры и сортировка — из реестра (422)."""
         await self.query_service.validate_definition(source, user, columns, filters, sort)
+
+    async def _validate_grouping(self, source: str, layout: ViewLayout | None, user: UserModel) -> None:
+        """Группировка вида должна строиться по реестру — так же, как в `/groups`."""
+        if layout is None or not layout.group_by:
+            return
+        _definition, columns = await self.query_service.resolve(source, user)
+        parse_levels(columns, ",".join(f"{x.key}:{x.bucket}" if x.bucket else x.key for x in layout.group_by))
 
     async def _require_unique_name(
         self, source: str, visibility: str, owner_id: int | None, name: str, exclude_id: int | None = None
@@ -125,7 +140,17 @@ class TableViewService:
         saved = [
             self._schema(v, user) for v in await self.repo.list_visible(user.id, source) if v.source in visible_sources
         ]
-        return presets + saved
+        views = presets + saved
+        chosen = await self.repo.default_keys(user.id)
+        return [v.model_copy(update={"is_default": chosen.get(v.source) == v.key}) for v in views]
+
+    async def set_default(self, data: TableViewDefault, user: UserModel) -> dict:
+        """Стартовый вид — личная настройка: можно выбрать любой вид, который пользователь видит."""
+        views = await self.list_views(user, data.source)  # 404: источник недоступен
+        if data.key is not None and data.key not in {v.key for v in views}:
+            raise HTTPException(404, "Вид не найден")
+        await self.repo.set_default(user, data.source, data.key)
+        return {"source": data.source, "key": data.key}
 
     async def get_view(self, view_id: int, user: UserModel) -> TableViewSchema:
         return self._schema(await self._visible_or_404(view_id, user), user)
@@ -134,6 +159,7 @@ class TableViewService:
         if data.visibility == TableViewVisibility.shared.value and not _is_manager(user):
             raise HTTPException(403, "Общие виды создают только admin и manager")
         await self._validate_definition(data.source, data.columns, data.filters, data.sort, user)
+        await self._validate_grouping(data.source, data.layout, user)
         await self._require_room(data.visibility, user.id)
         await self._require_unique_name(data.source, data.visibility, user.id, data.name)
         self.repo.set_audit_user(user.id)
@@ -145,6 +171,7 @@ class TableViewService:
             columns=list(data.columns),
             filters=_FILTERS.dump_python(data.filters, mode="json"),
             sort=[s.model_dump() for s in data.sort],
+            layout=None if data.layout is None else data.layout.model_dump(),
         )
         created = await self.repo.create(view)
         await logger.ainfo(
@@ -177,6 +204,9 @@ class TableViewService:
         if {"columns", "filters", "sort"} & changes.keys():
             await self._validate_definition(view.source, columns, filters, sort, user)
 
+        if "layout" in changes:
+            await self._validate_grouping(view.source, data.layout, user)
+
         new_name = changes.get("name", view.name)
         if new_name != view.name or new_visibility != view.visibility:
             await self._require_unique_name(view.source, new_visibility, view.owner_id, new_name, exclude_id=view.id)
@@ -187,6 +217,8 @@ class TableViewService:
         view.columns = columns
         view.filters = _FILTERS.dump_python(filters, mode="json")
         view.sort = [s.model_dump() for s in sort]
+        if "layout" in changes:
+            view.layout = None if data.layout is None else data.layout.model_dump()
         updated = await self.repo.update(view)
         await logger.ainfo("table_view_updated", view_id=view_id)
         return self._schema(updated, user)

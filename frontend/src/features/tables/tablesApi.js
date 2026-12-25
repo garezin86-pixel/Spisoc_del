@@ -235,3 +235,26 @@ export function setSharedRules(token, source, rules) {
 export function duplicateUserRow(token, tableId, rowId, values = {}) {
     return apiRequest({ path: `/user-custom-tables/${tableId}/rows/${rowId}/duplicate`, method: "POST", token, body: { values } });
 }
+
+/** Группы одного уровня внутри `path` (ключи родительских групп). */
+export function getGroups(token, source, { groupBy, path = [], columns, filters, search, page = 1 }) {
+    const params = new URLSearchParams({ group_by: groupBy, path: JSON.stringify(path), page: String(page) });
+    if (columns?.length) params.set("columns", columns.join(","));
+    const where = filtersParam(filters);
+    if (where) params.set("filters", where);
+    if (search) params.set("search", search);
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/groups?${params}`, token });
+}
+
+/** Строки одной группы (страницами). */
+export function getGroupRows(token, source, { groupBy, path, columns, filters, sort, search, page = 1, size = 50 }) {
+    const params = new URLSearchParams(buildRowsQuery({ columns, filters, sort, search, page, size }));
+    params.set("group_by", groupBy);
+    params.set("group_path", JSON.stringify(path));
+    return apiRequest({ path: `/tables/${encodeURIComponent(source)}/rows?${params}`, token });
+}
+
+/** Стартовый вид источника; key = null — без него. */
+export function setDefaultView(token, source, key) {
+    return apiRequest({ path: "/table-views/default", method: "PUT", token, body: { source, key } });
+}

@@ -8,7 +8,7 @@ from src.db import SessionDep
 from src.models.user import UserModel
 from src.repositories.table_repository import TableRepository
 from src.repositories.table_view_repository import TableViewRepository
-from src.schemas.table_view import TableViewCreate, TableViewSchema, TableViewUpdate
+from src.schemas.table_view import TableViewCreate, TableViewDefault, TableViewSchema, TableViewUpdate
 from src.services.table_query_service import TableQueryService
 from src.services.table_view_service import TableViewService
 
@@ -108,3 +108,17 @@ async def delete_view(
     current_user: UserModel = Depends(get_current_user),
 ):
     return await service.delete_view(view_id, current_user)
+
+
+@router.put(
+    "/default",
+    summary="Стартовый вид",
+    description="Личная настройка: какой вид источника открывать при входе. `key: null` — никакой.",
+    responses={404: {"description": "Источник или вид не найден"}},
+)
+async def set_default_view(
+    data: TableViewDefault,
+    service: TableViewService = Depends(get_table_view_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await service.set_default(data, current_user)

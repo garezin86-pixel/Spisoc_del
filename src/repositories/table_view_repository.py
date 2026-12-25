@@ -2,7 +2,8 @@
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.table_view import TableViewModel, TableViewVisibility
+from src.models.table_view import TableViewDefaultModel, TableViewModel, TableViewVisibility
+from src.models.user import UserModel
 
 
 class TableViewRepository:
@@ -68,4 +69,27 @@ class TableViewRepository:
 
     async def soft_delete(self, view: TableViewModel) -> None:
         view.soft_delete(self.session)
+        await self.session.commit()
+
+    async def default_keys(self, user_id: int) -> dict[str, str]:
+        """Стартовые виды пользователя: {источник: ключ вида}."""
+        query = select(TableViewDefaultModel.source, TableViewDefaultModel.view_key).where(
+            TableViewDefaultModel.user_id == user_id
+        )
+        return {source: key for source, key in (await self.session.execute(query)).all()}
+
+    async def set_default(self, user: UserModel, source: str, key: str | None) -> None:
+        query = select(TableViewDefaultModel).where(
+            TableViewDefaultModel.user_id == user.id, TableViewDefaultModel.source == source
+        )
+        current = (await self.session.execute(query)).scalar_one_or_none()
+        if key is None:
+            if current is not None:
+                await self.session.delete(current)
+        elif current is None:
+            self.session.add(
+                TableViewDefaultModel(workspace_id=user.workspace_id, user_id=user.id, source=source, view_key=key)
+            )
+        else:
+            current.view_key = key
         await self.session.commit()

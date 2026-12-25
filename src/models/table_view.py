@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Optional
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, String
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db import Base
@@ -43,6 +43,8 @@ class TableViewModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base):
     )  # пусто — колонки источника по умолчанию
     filters: Mapped[list[dict[str, Any]] | dict[str, Any]] = mapped_column(JSON, nullable=False, default=list)
     sort: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    # ширины, закрепление, итоги, группировка; NULL — вид не меняет оформление пользователя
+    layout: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -53,3 +55,16 @@ class TableViewModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base):
 
     def __str__(self):
         return f"{self.name} (id={self.id}, source={self.source})"
+
+
+class TableViewDefaultModel(TenantMixin, Base):
+    """Стартовый вид пользователя для источника. `view_key` — `view:<id>` или `builtin:<slug>`."""
+
+    __tablename__ = "table_view_defaults"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    view_key: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    __table_args__ = (UniqueConstraint("user_id", "source", name="uq_table_view_defaults_user_source"),)

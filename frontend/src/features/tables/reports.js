@@ -5,7 +5,7 @@ import { filtersParam } from "./filterTree";
 const USER_TABLE_PREFIX = "uct_"; // как на сервере: самостоятельные таблицы — источники uct_<id>
 
 export const NO_GROUP_LABEL = "Не указан";
-export const MODES = { table: "table", report: "report" };
+export const MODES = { table: "table", report: "report", groups: "groups" };
 
 const STAGE_KIND_LABELS = { open: "В работе", won: "Выиграна", lost: "Проиграна" };
 const CLIENT_TYPE_LABELS = { company: "Компания", person: "Частное лицо" };

@@ -16,8 +16,9 @@ export function parseViewName(text) {
 }
 
 /** Текущие настройки таблицы в виде, который принимает сервер. */
-export function definitionOf({ keys, filters, sort }) {
+export function definitionOf({ keys, filters, sort, layout }) {
     return {
+        ...(layout ? { layout } : {}),
         columns: [...keys],
         filters: normalizeFilters(filters),
         sort: sort.map(s => ({ field: s.field, direction: s.direction })),
@@ -88,4 +89,39 @@ export function definitionSummary({ columns, filters, sort }) {
     parts.push(sort.length ? `сортировка по ${sort.length} ${plural(sort.length, "ключу", "ключам", "ключам")}` : "без сортировки");
     const text = parts.join(", ");
     return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export const emptyGrouping = () => ({ levels: [], fn: "sum" });
+
+/** Оформление экрана в том виде, в каком его хранит вид. Настройки убранных колонок не сохраняются. */
+export function viewLayout({ keys, layout, columnAggs, mode, grouping }) {
+    const shown = map => Object.fromEntries(keys.filter(k => map[k] !== undefined).map(k => [k, map[k]]));
+    return {
+        widths: shown(layout.widths),
+        freeze: layout.freeze,
+        aggregate: layout.aggregate,
+        column_aggregates: shown(columnAggs),
+        mode: mode === "groups" ? "groups" : "table",
+        group_by: grouping.levels.map(l => ({ key: l.key, bucket: l.bucket ?? null })),
+        group_fn: grouping.fn,
+    };
+}
+
+/** Что применить к экрану из вида; null — вид оформление не хранит. Колонки, которых больше нет, молча убираются. */
+export function screenFromLayout(saved, meta) {
+    if (!saved) return null;
+    const known = new Map(meta.columns.map(c => [c.key, c]));
+    const present = map => Object.fromEntries(Object.entries(map ?? {}).filter(([key]) => known.has(key)));
+    const dates = ["date", "datetime"];
+    return {
+        layout: { widths: present(saved.widths), freeze: saved.freeze === true, aggregate: saved.aggregate ?? "sum" },
+        columnAggs: present(saved.column_aggregates),
+        mode: saved.mode === "groups" ? "groups" : "table",
+        grouping: {
+            levels: (saved.group_by ?? [])
+                .filter(l => known.has(l.key))
+                .map(l => ({ key: l.key, bucket: l.bucket ?? (dates.includes(known.get(l.key).type) ? "day" : "month") })),
+            fn: saved.group_fn ?? "sum",
+        },
+    };
 }

@@ -337,3 +337,30 @@ class TableRules(BaseModel):
 class TableRulesResult(TableRules):
     source: str
     can_edit: bool
+
+
+class GroupLevelSchema(BaseModel):
+    spec: str
+    key: str
+    label: str
+    bucket: Optional[str] = None
+
+
+class GroupItem(BaseModel):
+    key: Any = None
+    label: Optional[str] = Field(None, description="null — значение не заполнено")
+    count: int
+    columns: dict[str, TotalsAgg] = Field(default_factory=dict)
+    currencies: dict[str, list[CurrencyTotals]] = Field(default_factory=dict)
+
+
+class TableGroupsSchema(BaseModel):
+    """Группы одного уровня внутри `path`. `total` — по всем строкам этого уровня, а не только по странице групп."""
+
+    source: str
+    levels: list[GroupLevelSchema]
+    items: list[GroupItem]
+    total: GroupItem
+    total_groups: int
+    page: int
+    pages: int

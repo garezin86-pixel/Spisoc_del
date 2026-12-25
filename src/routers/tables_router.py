@@ -7,7 +7,7 @@
 """
 
 import json
-from typing import Any, Literal
+from typing import Any, Literal, Union
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -34,6 +34,7 @@ from src.schemas.tables import (
     PasteRequest,
     PasteResult,
     SourceSchema,
+    TableGroupsSchema,
     TableMetaSchema,
     TableReportSchema,
     TableRowsSchema,
@@ -57,6 +58,7 @@ from src.services.deal_item_service import DealItemService
 from src.services.deal_service import DealService
 from src.services.table_cell_service import TableCellService
 from src.services.table_fill_service import TableFillService
+from src.services.table_group_service import TableGroupService
 from src.services.table_history_service import TableHistoryService
 from src.services.table_query_service import TableQueryService
 from src.services.table_rule_service import TableRuleService
@@ -67,6 +69,7 @@ router = APIRouter(prefix="/tables", tags=["Tables"])
 logger = structlog.get_logger()
 
 _FILTERS: TypeAdapter[FilterSpec] = TypeAdapter(FilterSpec)
+_PATH = TypeAdapter(list[Union[None, bool, int, float, str]])
 _SORTS = TypeAdapter(list[TableSort])
 
 
@@ -178,6 +181,8 @@ async def table_rows(
     search: str | None = Query(None, max_length=100, description="Поиск подстроки в текстовых колонках"),
     page: int = Query(1, ge=1),
     size: int = Query(50, ge=1, le=200),
+    group_by: str | None = Query(None, max_length=200, description="Вместе с group_path: строки одной группы"),
+    group_path: str | None = Query(None, max_length=1000, description="JSON-список ключей группы"),
     service: TableQueryService = Depends(get_table_service),
     current_user: UserModel = Depends(get_current_user),
 ):
@@ -191,6 +196,8 @@ async def table_rows(
         page,
         size,
         search,
+        group_by,
+        _parse_json_list(group_path, _PATH, "group_path"),
     )
 
 
@@ -456,3 +463,37 @@ async def set_rules(
     current_user: UserModel = Depends(get_current_user),
 ):
     return await service.set_rules(source, data, current_user)
+
+
+@router.get(
+    "/{source}/groups",
+    response_model=TableGroupsSchema,
+    summary="Группы строк с агрегатами",
+    description=(
+        "`group_by` — 1–3 колонки через запятую, для дат `колонка:day|month|year`. `path` — ключи родительских "
+        "групп (JSON). `columns`, `filters`, `search` — как у `/rows`. Страница — до 100 групп."
+    ),
+    responses={404: {"description": "Источник не найден"}, 422: {"description": "Неверная группировка"}},
+)
+async def table_groups(
+    source: str,
+    group_by: str = Query(..., max_length=200),
+    path: str | None = Query(None, max_length=1000),
+    columns: str | None = Query(None, max_length=1000),
+    filters: str | None = Query(None, max_length=10000),
+    search: str | None = Query(None, max_length=100),
+    page: int = Query(1, ge=1),
+    service: TableQueryService = Depends(get_table_service),
+    current_user: UserModel = Depends(get_current_user),
+):
+    keys = [c.strip() for c in columns.split(",") if c.strip()] if columns else None
+    return await TableGroupService(service).groups(
+        source,
+        current_user,
+        group_by,
+        _parse_json_list(path, _PATH, "path"),
+        keys,
+        _parse_json_list(filters, _FILTERS, "filters"),
+        search,
+        page,
+    )
