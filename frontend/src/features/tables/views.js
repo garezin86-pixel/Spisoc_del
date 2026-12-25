@@ -1,5 +1,6 @@
 // Сохранённые виды таблиц (этап 8): применение вида к таблице, сравнение с текущими настройками, группы для списка,
 // проверка названия. Без React и без браузера — покрыто тестами (views.test.js).
+import { countConditions, normalizeFilters } from "./filterTree";
 import { plural } from "../../constants/crm";
 import { pruneToMeta } from "./liveSync";
 import { visibleColumnKeys } from "./tableLogic";
@@ -18,7 +19,7 @@ export function parseViewName(text) {
 export function definitionOf({ keys, filters, sort }) {
     return {
         columns: [...keys],
-        filters: filters.map(f => ({ field: f.field, op: f.op, value: f.value ?? null })),
+        filters: normalizeFilters(filters),
         sort: sort.map(s => ({ field: s.field, direction: s.direction })),
     };
 }
@@ -35,11 +36,11 @@ export function applyViewToMeta(view, meta) {
     const pruned = pruneToMeta(meta, { keys: wanted, filters: view.filters, sort: view.sort }, fallback);
     return {
         keys: pruned.keys,
-        filters: pruned.filters.map(f => ({ ...f, value: f.value ?? null })),
+        filters: normalizeFilters(pruned.filters),
         sort: pruned.sort,
         dropped: {
             columns: view.columns.length ? wanted.filter(k => !known.has(k)).length : 0,
-            filters: view.filters.length - pruned.filters.length,
+            filters: countConditions(view.filters) - countConditions(pruned.filters),
             sort: view.sort.length - pruned.sort.length,
         },
     };
@@ -83,7 +84,7 @@ export const isEditableView = view => Boolean(view) && !view.builtin && view.can
 
 /** Кратко, что сохранится в виде: «Колонок: 6, условий: 1, сортировка по 2 ключам». */
 export function definitionSummary({ columns, filters, sort }) {
-    const parts = [`колонок: ${columns.length}`, `условий: ${filters.length}`];
+    const parts = [`колонок: ${columns.length}`, `условий: ${countConditions(filters)}`];
     parts.push(sort.length ? `сортировка по ${sort.length} ${plural(sort.length, "ключу", "ключам", "ключам")}` : "без сортировки");
     const text = parts.join(", ");
     return text.charAt(0).toUpperCase() + text.slice(1);

@@ -1,3 +1,4 @@
+import { filtersParam } from "./filterTree";
 import { apiRequest } from "../../api";
 import { buildRowsQuery, buildTotalsQuery } from "./tableLogic";
 
@@ -199,7 +200,8 @@ export function deleteView(token, viewId) {
 /** Сводка: группы по колонке `groupBy` с количеством и суммами отдельно по валютам; `filters` — как у строк. */
 export function getReport(token, source, { groupBy, filters }) {
     const params = new URLSearchParams({ group_by: groupBy });
-    if (filters?.length) params.set("filters", JSON.stringify(filters));
+    const where = filtersParam(filters);
+    if (where) params.set("filters", where);
     return apiRequest({ path: `/tables/${encodeURIComponent(source)}/report?${params}`, token });
 }
 
@@ -227,4 +229,9 @@ export function getSharedRules(token, source) {
 
 export function setSharedRules(token, source, rules) {
     return apiRequest({ path: `/tables/${encodeURIComponent(source)}/rules`, method: "PUT", token, body: { rules } });
+}
+
+/** Копия строки своей таблицы; `values` заменяют скопированные значения. */
+export function duplicateUserRow(token, tableId, rowId, values = {}) {
+    return apiRequest({ path: `/user-custom-tables/${tableId}/rows/${rowId}/duplicate`, method: "POST", token, body: { values } });
 }

@@ -14,18 +14,24 @@
 Тип колонки после создания не меняется. Удаление таблиц и колонок мягкое.
 """
 
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
+
 import structlog
 from fastapi import HTTPException
 
 from src.models.user import UserModel, UserRole
 from src.models.user_custom_table import (
     CELL_VALUE_COLUMN_BY_TYPE,
+    UserCustomTableCellModel,
     UserCustomTableColumnModel,
     UserCustomTableMemberModel,
     UserCustomTableModel,
     UserTableVisibility,
 )
 from src.repositories.user_custom_table_repository import UserCustomTableRepository
+from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
 from src.repositories.users_repository import UserRepository
 from src.schemas.user_custom_table import (
     MAX_COLUMNS_PER_TABLE,
@@ -41,7 +47,7 @@ from src.schemas.user_custom_table import (
     UserTableUpdate,
     check_column_rules,
 )
-from src.services.column_rules import normalize, plain_number, range_error
+from src.services.column_rules import default_of, normalize, plain_number, value_error
 from src.services.table_formula import FormulaError, formulas_using
 from src.services.table_formula import canonicalize as canonicalize_formula
 from src.services.table_formula import display as formula_display
@@ -178,6 +184,8 @@ class UserCustomTableService:
         return await self._schema(await self._visible_table_or_404(table_id, user), user)
 
     async def create_table(self, data: UserTableCreate, user: UserModel) -> UserTableSchema:
+        for c in data.columns:
+            self._require_good_default(c)
         if await self.repo.count_tables() >= MAX_TABLES_PER_WORKSPACE:
             raise HTTPException(409, f"В компании не больше {MAX_TABLES_PER_WORKSPACE} самостоятельных таблиц")
         if any(c.data_type == "formula" for c in data.columns):
@@ -200,6 +208,11 @@ class UserCustomTableService:
                 is_unique=c.is_unique,
                 min_value=c.min_value,
                 max_value=c.max_value,
+                is_required=c.is_required,
+                default_value=c.default_value,
+                description=c.description,
+                max_length=c.max_length,
+                check_mode=c.check_mode,
             )
             for i, c in enumerate(data.columns)
         ]
@@ -243,41 +256,79 @@ class UserCustomTableService:
             if other.id != exclude_id and other.name.casefold() == key:
                 raise HTTPException(409, f"Колонка «{other.name}» уже есть")
 
-    async def _check_new_rules(self, column: UserCustomTableColumnModel, changes: dict) -> None:
-        """Нельзя включить правило, которое уже нарушено: сначала данные исправляют (поможет поиск дубликатов)."""
-        if not {"is_unique", "min_value", "max_value"} & changes.keys():
+    @staticmethod
+    def _require_good_default(column: Any) -> None:
+        """Значение по умолчанию должно подходить колонке по типу, списку, диапазону и длине."""
+        problem = value_error(column, default_of(column))
+        if problem:
+            raise HTTPException(422, f"Значение по умолчанию: {problem}")
+
+    async def _check_new_rules(self, column: UserCustomTableColumnModel, changes: dict, user: UserModel) -> None:
+        """Нельзя включить запрет, который уже нарушен: сначала данные исправляют. Обязательность с непустым значением
+        по умолчанию заполняет пустые ячейки."""
+        rules = ("is_unique", "min_value", "max_value", "is_required", "default_value", "max_length", "check_mode")
+        if not {*rules, "options"} & changes.keys():
             return
-        unique = changes.get("is_unique", column.is_unique)
-        low = changes.get("min_value", column.min_value)
-        high = changes.get("max_value", column.max_value)
-        low = None if low is None else float(low)
-        high = None if high is None else float(high)
+        after = SimpleNamespace(
+            name=column.name,
+            data_type=column.data_type,
+            options=changes.get("options", column.options),
+            **{k: changes.get(k, getattr(column, k)) for k in rules},
+        )
+        low = None if after.min_value is None else float(after.min_value)
+        high = None if after.max_value is None else float(after.max_value)
         try:
-            check_column_rules(column.data_type, unique, low, high)
+            check_column_rules(
+                column.data_type, after.is_unique, low, high, after.is_required, after.default_value, after.max_length
+            )
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
-        turning_on = unique and not column.is_unique
-        new_range = ("min_value" in changes or "max_value" in changes) and (low is not None or high is not None)
-        if not turning_on and not new_range:
+        self._require_good_default(after)
+        attr = CELL_VALUE_COLUMN_BY_TYPE.get(column.data_type)
+        if attr is None:
             return
-        values = await self.repo.column_values(column.table_id, column.id, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
-        if new_range:
-            outside = [v for v in values if range_error(low, high, v)]
-            if outside:
-                raise HTTPException(
-                    409,
-                    f"Диапазон нельзя задать: вне него уже {len(outside)} "
-                    f"значений, например {plain_number(outside[0])}",
-                )
-        if turning_on:
-            seen: set = set()
-            for value in values:
-                if normalize(value) in seen:
+        blocking = after.check_mode == "block"
+        became_blocking = blocking and column.check_mode != "block"
+        check_unique = blocking and after.is_unique and (became_blocking or not column.is_unique)
+        limits = {"min_value", "max_value", "max_length"} & changes.keys()
+        check_values = blocking and (became_blocking or bool(limits))
+        if check_unique or check_values:
+            values = await self.repo.column_values(column.table_id, column.id, attr)
+            if check_values:
+                bad = [v for v in values if value_error(after, v)]
+                if bad:
+                    shown = plain_number(bad[0]) if column.data_type == "number" else str(bad[0])[:60]
                     raise HTTPException(
                         409,
-                        f"В колонке «{column.name}» уже есть повторы. Найдите их через «Поиск дубликатов» и исправьте",
+                        f"Правило нарушают уже {len(bad)} значений, например {shown}. Исправьте их или выберите "
+                        "режим «предупреждение»",
                     )
-                seen.add(normalize(value))
+            if check_unique and len({normalize(v) for v in values}) != len(values):
+                raise HTTPException(
+                    409, f"В колонке «{column.name}» уже есть повторы. Найдите их через «Поиск дубликатов» и исправьте"
+                )
+        if after.is_required and not column.is_required:
+            await self._fill_required(column, default_of(after), user)
+
+    async def _fill_required(self, column: UserCustomTableColumnModel, value: Any, user: UserModel) -> None:
+        """Пустые ячейки обязательной колонки заполняются значением по умолчанию через ORM (аудит и события)."""
+        rows = UserCustomTableRowRepository(self.repo.session)
+        empty = await rows.rows_without_value(column.table_id, column.id, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
+        if not empty:
+            return
+        if value is None:
+            raise HTTPException(
+                409, f"Пустых значений: {len(empty)}. Задайте значение по умолчанию — им будут заполнены пустые ячейки"
+            )
+        rows.set_audit_user(user.id)
+        cells = {c.row_id: c for c in await rows.list_cells([r.id for r in empty]) if c.column_id == column.id}
+        for row in empty:
+            cell = cells.get(row.id)
+            if cell is None:
+                cell = UserCustomTableCellModel(row_id=row.id, column_id=column.id)
+                rows.add_cell(cell)
+            setattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type], value)
+            row.updated_at = datetime.now(timezone.utc)  # новая версия строки
 
     async def add_column(self, table_id: int, data: UserTableColumnCreate, user: UserModel) -> UserTableColumnSchema:
         table = await self._managed_table_or_error(table_id, user)
@@ -298,9 +349,21 @@ class UserCustomTableService:
             is_unique=data.is_unique,
             min_value=data.min_value,
             max_value=data.max_value,
+            is_required=data.is_required,
+            default_value=data.default_value,
+            description=data.description,
+            max_length=data.max_length,
+            check_mode=data.check_mode,
             position=await self.repo.max_column_position(table.id) + 1,
         )
+        self._require_good_default(data)
+        if data.is_required and data.default_value is None:
+            if await UserCustomTableRowRepository(self.repo.session).count_rows(table.id):
+                raise HTTPException(409, "В таблице уже есть строки: задайте значение по умолчанию")
         created = await self.repo.create_column(column)
+        if created.is_required:
+            await self._fill_required(created, default_of(created), user)
+            await self.repo.update_column(created)  # фиксирует заполнение
         await logger.ainfo("user_table_column_created", table_id=table.id, column_id=created.id)
         return self._column_schema(created, [*existing, created])
 
@@ -319,7 +382,7 @@ class UserCustomTableService:
         existing = await self.repo.list_columns(table.id)
         if "formula" in changes:
             changes["formula"] = self._canonical_formula(changes["formula"], existing, own_id=column.id)
-        await self._check_new_rules(column, changes)
+        await self._check_new_rules(column, changes, user)
         self.repo.set_audit_user(user.id)
         for key, value in changes.items():
             setattr(column, key, value)

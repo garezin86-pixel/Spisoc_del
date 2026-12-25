@@ -41,7 +41,7 @@ class TableViewModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base):
     columns: Mapped[list[str]] = mapped_column(
         JSON, nullable=False, default=list
     )  # пусто — колонки источника по умолчанию
-    filters: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    filters: Mapped[list[dict[str, Any]] | dict[str, Any]] = mapped_column(JSON, nullable=False, default=list)
     sort: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

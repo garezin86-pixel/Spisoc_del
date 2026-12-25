@@ -1,5 +1,6 @@
 // Сводка и выгрузка таблиц (этап 9): какие колонки годятся для группировки, подписи групп, колонки валют,
 // адреса выгрузки, право на выгрузку. Без React и без браузера — покрыто тестами (reports.test.js).
+import { filtersParam } from "./filterTree";
 
 const USER_TABLE_PREFIX = "uct_"; // как на сервере: самостоятельные таблицы — источники uct_<id>
 
@@ -51,7 +52,8 @@ export const EXPORT_FORMATS = { csv: { label: "CSV", ext: "csv" }, xlsx: { label
 export function exportPath(source, { keys, filters, sort, search = "", format = "csv" }) {
     const params = new URLSearchParams();
     if (keys.length) params.set("columns", keys.join(","));
-    if (filters.length) params.set("filters", JSON.stringify(filters));
+    const where = filtersParam(filters);
+    if (where) params.set("filters", where);
     if (sort.length) params.set("sort", JSON.stringify(sort));
     if (search.trim()) params.set("search", search.trim());
     if (format === "xlsx") params.set("format", "xlsx");
@@ -62,7 +64,8 @@ export function exportPath(source, { keys, filters, sort, search = "", format = 
 /** Адрес выгрузки сводки. */
 export function reportExportPath(source, { groupBy, filters, format = "csv" }) {
     const params = new URLSearchParams({ group_by: groupBy });
-    if (filters.length) params.set("filters", JSON.stringify(filters));
+    const where = filtersParam(filters);
+    if (where) params.set("filters", where);
     if (format === "xlsx") params.set("format", "xlsx");
     return `/tables/${encodeURIComponent(source)}/report/export?${params}`;
 }

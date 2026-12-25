@@ -91,6 +91,7 @@ async def test_paste_applies_a_block_in_one_go_and_audits_every_change(client, w
         "rows": 3,
         "cells": 9,
         "errors": [],
+        "warnings": [],
     }
     for i, rid in enumerate(rows):
         row = await _row(client, h, "clients", rid, "name", "phone", "notes")

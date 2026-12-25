@@ -6,11 +6,13 @@ import { ColumnPicker } from "./ColumnPicker";
 import { DataGrid } from "./DataGrid";
 import { CustomFieldsModal } from "./CustomFieldsModal";
 import { FilterBar } from "./FilterBar";
+import { countConditions } from "./filterTree";
 import { ImportRowsModal } from "./ImportRowsModal";
 import { PasteDialog } from "./PasteDialog";
 import { CellHistoryModal } from "./CellHistoryModal";
 import { RulesModal } from "./RulesModal";
 import { DuplicatesModal } from "./DuplicatesModal";
+import { RowFormModal } from "./RowFormModal";
 import { loadColumnAggregates, saveColumnAggregates, withColumnAggregate } from "./columnAggregates";
 import { loadRules, saveRules } from "./conditional";
 import { ReportView } from "./ReportView";
@@ -19,7 +21,7 @@ import { TableSettingsModal } from "./TableSettingsModal";
 import { cellKey, createRowQueue, isCellEditable, parseCellInput, patchRow, sameValue, saveCell } from "./cellEdit";
 import { FLUSH_DELAY_MS, addEvent, emptyBatch, mergeRows, planRefresh, pruneToMeta } from "./liveSync";
 import {
-    addUserRow, deleteUserRow, deleteView, getMeta, getRows, getSharedRules, getTotals, getUserTable, setSharedRules, listViews, pasteCells, patchCell, restoreUserRow, setFills, updateView,
+    addUserRow, deleteUserRow, duplicateUserRow, deleteView, getMeta, getRows, getSharedRules, getTotals, getUserTable, setSharedRules, listViews, pasteCells, patchCell, restoreUserRow, setFills, updateView,
 } from "./tablesApi";
 import { parseClipboard } from "./clipboard";
 import { entityForSource } from "./customFields";
@@ -27,7 +29,7 @@ import { clearMatrix, describeError, errorsByCell, fillDownMatrix, pasteSummary,
 import { MODES, canExport, exportFallbackName, exportPath } from "./reports";
 import { NO_VIEW, applyViewToMeta, definitionOf, droppedNotice, isDirty } from "./views";
 import { ViewsBar } from "./ViewsBar";
-import { lastPageAfterAdd, tableActions } from "./userTables";
+import { fieldsForCopy, fieldsForNewRow, lastPageAfterAdd, tableActions } from "./userTables";
 import {
     canRedo, canUndo, cellsPayload, commit, describeEntry, emptyHistory, fillsAfter, fillsPayload, pasteEntry, peek, record, rowsAction,
 } from "./history";
@@ -89,6 +91,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [historyBusy, setHistoryBusy] = useState(false);
     const [rules, setRules] = useState(() => loadRules(source)); // условное форматирование: хранится в браузере по источнику
     const [showRules, setShowRules] = useState(false);
+    const [warnings, setWarnings] = useState([]); // нарушения колонок в режиме «предупреждение»
     const [shared, setShared] = useState({ rules: [], can_edit: false }); // общие правила с сервера
     // перечитываются при открытии таблицы и окна правил; без них таблица работает как раньше
     useEffect(() => {
@@ -325,6 +328,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             .then(outcome => {
                 setPending(p => without(p, key));
                 if (outcome.status === "saved") {
+                    setWarnings(outcome.warnings ?? []);
                     setData(d => ({ ...d, items: patchRow(d.items, rowId, outcome.row) })); // и новая версия, и колонки-подписи
                     setTotalsKey(n => n + 1);
                     remember({ kind: "cells", label: "правка ячейки", changes: [{ rowId, field, before: previous ?? null, after: parsed.value }] });
@@ -420,6 +424,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     };
     const closePaste = () => { clearPasteMarks(); pasteEntryRef.current = null; setPastePlan(null); };
     const pasteDone = result => {
+        setWarnings(result?.warnings ?? []);
         const plan = pastePlan;
         clearPasteMarks();
         setPastePlan(null);
@@ -430,21 +435,29 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     };
 
     // «+ строка» и удаление строки — только своих таблиц; права проверяет сервер, флаги лишь скрывают лишние кнопки
-    const addRow = async () => {
+    const [rowForm, setRowForm] = useState(null); // { title, fields, create } — спросить обязательные значения
+    const rowAdded = created => {
+        if (created?.id) remember({ kind: "rows", op: "add", label: "добавление строки", rowIds: [created.id] });
+        setWarnings(created?.warnings ?? []);
+        setFilters([]); // новая строка могла бы не подойти под условия и остаться невидимой
+        setPage(lastPageAfterAdd(data.total, PAGE_SIZE));
+        setReloadKey(n => n + 1);
+    };
+    // Если обязательные значения нужны — сначала форма; ошибку тогда показывает она
+    const startRow = async (title, fields, create) => {
+        if (fields.length) { setRowForm({ title, fields, create }); return; }
         setRowBusy(true);
         setActionError(null);
         try {
-            const created = await addUserRow(token, tableId);
-            if (created?.id) remember({ kind: "rows", op: "add", label: "добавление строки", rowIds: [created.id] });
-            setFilters([]); // пустая строка не подошла бы под условия и осталась бы невидимой
-            setPage(lastPageAfterAdd(data.total, PAGE_SIZE));
-            setReloadKey(n => n + 1);
+            rowAdded(await create({}));
         } catch (e) {
             setActionError(e.message);
         } finally {
             setRowBusy(false);
         }
     };
+    const addRow = () => startRow("Новая строка", fieldsForNewRow(userTable?.columns ?? []), values => addUserRow(token, tableId, values));
+    const copyRow = row => startRow(`Копия строки № ${row._id}`, fieldsForCopy(userTable?.columns ?? []), values => duplicateUserRow(token, tableId, row._id, values));
     const removeRow = async row => {
         if (!window.confirm(`Удалить строку ${row._id}?`)) return;
         setActionError(null);
@@ -582,8 +595,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         setActiveViewKey(saved.key);
         setViewNotice(null);
     };
-    const addFilter = f => { setFilters(list => [...list, f]); setPage(1); };
-    const removeFilter = i => { setFilters(list => list.filter((_, j) => j !== i)); setPage(1); };
+    const changeFilters = next => { setFilters(next); setPage(1); };
     const clearFilters = () => { setFilters([]); setPage(1); };
     const changeSort = (key, { multi = false } = {}) => { setSort(s => (multi ? nextSortMulti(s, key) : nextSort(s, key))); setPage(1); };
     // Меню заголовка: сортировка сразу в нужную сторону (или сброс), скрытие колонки, итог для колонки
@@ -627,7 +639,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                         maxLength={100} value={search} onChange={e => setSearch(e.target.value)}
                     />
                 )}
-                <FilterBar columns={meta.columns} filters={filters} onAdd={addFilter} onRemove={removeFilter} onClear={clearFilters} focusRequest={filterRequest} />
+                <FilterBar columns={meta.columns} filters={filters} onChange={changeFilters} onClear={clearFilters} focusRequest={filterRequest} />
                 {canManage && fieldsEntity && (
                     <div className="tbl-actions">
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("fields")}>Свои поля</button>
@@ -715,6 +727,12 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     {pasteNotice} <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPasteNotice(null)}>Понятно</button>
                 </div>
             )}
+            {warnings.length > 0 && (
+                <div className="alert" role="status">
+                    Сохранено с предупреждением: {warnings.slice(0, 5).join("; ")}{" "}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setWarnings([])}>Скрыть</button>
+                </div>
+            )}
             {actionError && (
                 <div className="alert tbl-cell-alert" role="alert">
                     <span>{actionError}</span>
@@ -730,13 +748,14 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             {mode === MODES.table && (data.items.length === 0 && !loading && !error ? (
                 <div className="empty-state">
                     <div className="empty-icon">📋</div>
-                    <p>{filters.length || searchQuery ? "По этим условиям строк нет." : "В таблице пока нет строк."}</p>
+                    <p>{countConditions(filters) || searchQuery ? "По этим условиям строк нет." : "В таблице пока нет строк."}</p>
                 </div>
             ) : (
                 <DataGrid
                     columns={columns} items={data.items} sort={sort} onSort={changeSort} loading={loading}
                     editable={editable} onEdit={handleEdit} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
                     onEditingChange={handleEditingChange} onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
+                    onDuplicateRow={isUserTable && actions.addRow && actions.deleteRows ? copyRow : undefined}
                     onPasteText={(rect, text) => startBulk(rect, parseClipboard(text))}
                     onClearRange={rect => startBulk(rect, clearMatrix(rect), "очистка диапазона")}
                     onFillDown={rect => startBulk(rect, fillDownMatrix({ columns, items: data.items, rect }), "заполнение вниз")}
@@ -768,6 +787,9 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     onChange={next => { setRules(next); saveRules(source, next); }}
                     shared={shared.rules} canShare={shared.can_edit} onShare={saveShared}
                 />
+            )}
+            {rowForm && (
+                <RowFormModal title={rowForm.title} fields={rowForm.fields} onClose={() => setRowForm(null)} onSubmit={async values => rowAdded(await rowForm.create(values))} />
             )}
             {dialog === "duplicates" && (
                 <DuplicatesModal

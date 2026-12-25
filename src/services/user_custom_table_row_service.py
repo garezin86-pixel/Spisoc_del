@@ -38,7 +38,7 @@ from src.schemas.user_custom_table import (
     UserTableRowsPage,
     UserTableRowUpdate,
 )
-from src.services.column_rules import normalize, range_error
+from src.services.column_rules import default_of, normalize, value_error
 from src.services.row_version import require_current_version
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.value_coercion import coerce_value
@@ -62,6 +62,7 @@ class UserCustomTableRowService:
         deal_repo: DealRepository,
         user_repo: UserRepository,
     ):
+        self.warnings: list[str] = []  # нарушения в режиме «предупреждение» за этот запрос
         self.row_repo = row_repo
         self.table_service = table_service
         self.client_repo = client_repo
@@ -86,10 +87,9 @@ class UserCustomTableRowService:
         """Диапазон (422) и запрет повторов (409) для нового значения ячейки."""
         if value is None:
             return
-        if column.data_type == "number":
-            problem = range_error(column.min_value, column.max_value, value)
-            if problem:
-                raise HTTPException(422, f"Колонка «{column.name}»: {problem}")
+        problem = value_error(column, value)
+        if problem:
+            self._violation(column, 422, problem)
         if not column.is_unique:
             return
         attr = CELL_VALUE_COLUMN_BY_TYPE[column.data_type]
@@ -100,7 +100,14 @@ class UserCustomTableRowService:
         wanted = normalize(value)
         for row_id, other in found:
             if not is_text or normalize(other) == wanted:
-                raise HTTPException(409, f"Колонка «{column.name}»: такое значение уже есть (строка № {row_id})")
+                self._violation(column, 409, f"такое значение уже есть (строка № {row_id})")
+                return
+
+    def _violation(self, column: UserCustomTableColumnModel, status: int, problem: str) -> None:
+        message = f"Колонка «{column.name}»: {problem}"
+        if column.check_mode != "warn":
+            raise HTTPException(status, message)
+        self.warnings.append(message)
 
     async def _lock_unique(self, columns: dict[str, UserCustomTableColumnModel], keys: Any) -> None:
         await self.row_repo.lock_columns([columns[k].id for k in keys if k in columns and columns[k].is_unique])
@@ -210,6 +217,12 @@ class UserCustomTableRowService:
     async def create_row(self, table_id: int, data: UserTableRowCreate, user: UserModel) -> UserTableRowSchema:
         columns = await self._columns_by_key(table_id, user, edit=True)
         coerced = self._coerce_values(columns, data.values)
+        for key, column in columns.items():
+            if key not in data.values and column.default_value is not None:
+                coerced[key] = default_of(column)  # явный null в запросе значением по умолчанию не заменяется
+        missing = [c.name for k, c in columns.items() if c.is_required and coerced.get(k) is None]
+        if missing:
+            raise HTTPException(422, "Заполните обязательные колонки: " + ", ".join(f"«{n}»" for n in missing))
         for key, value in coerced.items():
             if value is not None and columns[key].data_type in LINK_COLUMN_TYPES:
                 await self._verify_link(columns[key], value)
@@ -230,7 +243,38 @@ class UserCustomTableRowService:
         row = await self.row_repo.create_row(UserCustomTableRowModel(table_id=table_id, created_by_id=user.id), cells)
         await logger.ainfo("user_table_row_created", table_id=table_id, row_id=row.id)
         by_column = {cell.column_id: cell for cell in cells}
-        return self._schema(row, columns, by_column)
+        return self._with_warnings(self._schema(row, columns, by_column))
+
+    def _with_warnings(self, row: UserTableRowSchema) -> UserTableRowSchema:
+        return row.model_copy(update={"warnings": list(self.warnings)})
+
+    async def duplicate_row(
+        self, table_id: int, row_id: int, data: UserTableRowCreate, user: UserModel
+    ) -> UserTableRowSchema:
+        """Копия строки. Значения колонок с запретом повторов не копируются; `data.values` заменяют скопированное."""
+        columns = await self._columns_by_key(table_id, user, edit=True)
+        source = await self._row_or_404(table_id, row_id)
+        cells = {c.column_id: c for c in await self.row_repo.list_cells([source.id])}
+        values: dict[str, Any] = {}
+        skipped: list[str] = []
+        for key, column in columns.items():
+            if column.data_type == "formula" or column.is_unique:
+                continue
+            cell = cells.get(column.id)
+            value = None if cell is None else getattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
+            if value is not None and column.data_type in LINK_COLUMN_TYPES and key not in data.values:
+                try:
+                    await self._verify_link(column, value)
+                except HTTPException:
+                    value = None
+                    skipped.append(f"Колонка «{column.name}»: связанная запись недоступна и не скопирована")
+            if isinstance(value, Decimal):
+                value = format(value, "f")
+            elif isinstance(value, date):
+                value = value.isoformat()
+            values[key] = value
+        self.warnings.extend(skipped)
+        return await self.create_row(table_id, UserTableRowCreate(values={**values, **data.values}), user)
 
     async def update_row(
         self, table_id: int, row_id: int, data: UserTableRowUpdate, user: UserModel
@@ -251,6 +295,8 @@ class UserCustomTableRowService:
             current = getattr(cell, attr) if cell is not None else None
             if current == value:
                 continue  # значение не изменилось — ничего не пишем (и связь не перепроверяем)
+            if value is None and column.is_required:
+                raise HTTPException(422, f"Колонка «{column.name}» обязательна: очистить нельзя")
             await self._require_valid(table_id, column, value, exclude_row_id=row.id)
             if value is not None and column.data_type in LINK_COLUMN_TYPES:
                 await self._verify_link(column, value)
@@ -265,7 +311,7 @@ class UserCustomTableRowService:
         saved = await self.row_repo.save_row(row)
         if changed:
             await logger.ainfo("user_table_row_updated", table_id=table_id, row_id=row_id)
-        return self._schema(saved, columns, cells)
+        return self._with_warnings(self._schema(saved, columns, cells))
 
     async def restore_row(self, table_id: int, row_id: int, user: UserModel) -> UserTableRowSchema:
         """Вернуть удалённую строку (отмена удаления, повтор добавления). Строка, которая уже на месте,
@@ -281,11 +327,27 @@ class UserCustomTableRowService:
             # пока строка была удалена, её значение могли занять
             await self._lock_unique(columns, columns)
             old = {c.column_id: c for c in await self.row_repo.list_cells([row.id])}
+            fill = []  # (колонка, значение по умолчанию) для пустых обязательных
             for column in columns.values():
-                if column.is_unique and column.id in old:
-                    value = getattr(old[column.id], CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
+                if column.data_type == "formula":
+                    continue
+                cell = old.get(column.id)
+                value = None if cell is None else getattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
+                if value is None and column.is_required:
+                    # колонку сделали обязательной, пока строка была удалена
+                    value = default_of(column)
+                    if value is None:
+                        raise HTTPException(409, f"Строку не восстановить: не заполнена колонка «{column.name}»")
+                    fill.append((column, value))
+                if column.is_unique:
                     await self._require_valid(table_id, column, value, exclude_row_id=row.id)
             self.row_repo.set_audit_user(user.id)
+            for column, value in fill:
+                cell = old.get(column.id)
+                if cell is None:
+                    cell = UserCustomTableCellModel(row_id=row.id, column_id=column.id)
+                    self.row_repo.add_cell(cell)
+                setattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type], value)
             await self.row_repo.restore_row(row)
             await logger.ainfo("user_table_row_restored", table_id=table_id, row_id=row_id)
         cells = {c.column_id: c for c in await self.row_repo.list_cells([row.id])}

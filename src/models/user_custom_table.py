@@ -105,6 +105,12 @@ class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     is_unique: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     min_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
     max_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    is_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    default_value: Mapped[Optional[str]] = mapped_column(String(2000), nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    max_length: Mapped[Optional[int]] = mapped_column(nullable=True)
+    # "block" — нарушение диапазона, длины и повторов не сохраняется; "warn" — сохраняется с предупреждением
+    check_mode: Mapped[str] = mapped_column(String(5), nullable=False, default="block", server_default="block")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

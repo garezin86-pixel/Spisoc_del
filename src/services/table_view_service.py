@@ -16,14 +16,17 @@
 
 import structlog
 from fastapi import HTTPException
+from pydantic import TypeAdapter
 
 from src.models.table_view import TableViewModel, TableViewVisibility
 from src.models.user import UserModel, UserRole
 from src.repositories.table_view_repository import TableViewRepository
 from src.schemas.table_view import TableViewCreate, TableViewSchema, TableViewUpdate
-from src.schemas.tables import TableFilter, TableSort
+from src.schemas.tables import FilterSpec, TableSort
 from src.services.table_query_service import TableQueryService
 from src.services.table_view_presets import PRESETS
+
+_FILTERS: TypeAdapter[FilterSpec] = TypeAdapter(FilterSpec)
 
 logger = structlog.get_logger()
 
@@ -59,7 +62,7 @@ class TableViewService:
             owner_id=view.owner_id,
             can_edit=can_edit_view(view, user),
             columns=list(view.columns or []),
-            filters=[TableFilter.model_validate(f) for f in view.filters or []],
+            filters=_FILTERS.validate_python(view.filters or []),
             sort=[TableSort.model_validate(s) for s in view.sort or []],
             created_at=view.created_at,
             updated_at=view.updated_at,
@@ -67,7 +70,7 @@ class TableViewService:
 
     # ── проверки ─────────────────────────────────────────────────────────────
     async def _validate_definition(
-        self, source: str, columns: list[str], filters: list[TableFilter], sort: list[TableSort], user: UserModel
+        self, source: str, columns: list[str], filters: FilterSpec, sort: list[TableSort], user: UserModel
     ) -> None:
         """Источник должен быть доступен пользователю (404), колонки, фильтры и сортировка — из реестра (422)."""
         await self.query_service.validate_definition(source, user, columns, filters, sort)
@@ -111,7 +114,7 @@ class TableViewService:
                 visibility="shared",
                 can_edit=False,
                 columns=list(p.columns),
-                filters=[TableFilter.model_validate(f) for f in p.filters],
+                filters=_FILTERS.validate_python(list(p.filters)),
                 sort=[TableSort.model_validate(s) for s in p.sort],
             )
             for p in PRESETS
@@ -138,7 +141,7 @@ class TableViewService:
             visibility=data.visibility,
             owner_id=user.id,
             columns=list(data.columns),
-            filters=[f.model_dump() for f in data.filters],
+            filters=_FILTERS.dump_python(data.filters, mode="json"),
             sort=[s.model_dump() for s in data.sort],
         )
         created = await self.repo.create(view)
@@ -163,11 +166,7 @@ class TableViewService:
             await self._require_room(new_visibility, user.id)
 
         columns = changes["columns"] if "columns" in changes else list(view.columns or [])
-        filters = (
-            [TableFilter.model_validate(f) for f in changes["filters"]]
-            if "filters" in changes
-            else [TableFilter.model_validate(f) for f in view.filters or []]
-        )
+        filters = _FILTERS.validate_python(changes["filters"] if "filters" in changes else view.filters or [])
         sort = (
             [TableSort.model_validate(s) for s in changes["sort"]]
             if "sort" in changes
@@ -184,7 +183,7 @@ class TableViewService:
         view.name = new_name
         view.visibility = new_visibility
         view.columns = columns
-        view.filters = [f.model_dump() for f in filters]
+        view.filters = _FILTERS.dump_python(filters, mode="json")
         view.sort = [s.model_dump() for s in sort]
         updated = await self.repo.update(view)
         await logger.ainfo("table_view_updated", view_id=view_id)

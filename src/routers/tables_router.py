@@ -7,7 +7,7 @@
 """
 
 import json
-from typing import Literal
+from typing import Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -30,10 +30,10 @@ from src.schemas.tables import (
     CellUpdateResult,
     FillRequest,
     FillResult,
+    FilterSpec,
     PasteRequest,
     PasteResult,
     SourceSchema,
-    TableFilter,
     TableMetaSchema,
     TableReportSchema,
     TableRowsSchema,
@@ -66,7 +66,7 @@ from src.services.user_custom_table_service import UserCustomTableService
 router = APIRouter(prefix="/tables", tags=["Tables"])
 logger = structlog.get_logger()
 
-_FILTERS = TypeAdapter(list[TableFilter])
+_FILTERS: TypeAdapter[FilterSpec] = TypeAdapter(FilterSpec)
 _SORTS = TypeAdapter(list[TableSort])
 
 
@@ -115,13 +115,13 @@ def get_cell_service(session: SessionDep) -> TableCellService:
     )
 
 
-def _parse_json_list(raw: str | None, adapter: TypeAdapter, name: str) -> list:
+def _parse_json_list(raw: str | None, adapter: TypeAdapter, name: str) -> Any:
     if not raw:
         return []
     try:
         return adapter.validate_python(json.loads(raw))
-    except (json.JSONDecodeError, ValidationError) as exc:
-        raise HTTPException(422, f"Параметр «{name}» должен быть корректным JSON-списком") from exc
+    except (json.JSONDecodeError, ValidationError, RecursionError) as exc:
+        raise HTTPException(422, f"Параметр «{name}» должен быть корректным JSON нужной формы") from exc
 
 
 @router.get(
@@ -173,7 +173,7 @@ async def table_meta(
 async def table_rows(
     source: str,
     columns: str | None = Query(None, max_length=1000, description="Колонки через запятую"),
-    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    filters: str | None = Query(None, max_length=10000, description="JSON: список условий или дерево {op, items}"),
     sort: str | None = Query(None, max_length=1000, description="JSON-список ключей сортировки"),
     search: str | None = Query(None, max_length=100, description="Поиск подстроки в текстовых колонках"),
     page: int = Query(1, ge=1),
@@ -212,7 +212,7 @@ async def table_rows(
 async def table_totals(
     source: str,
     columns: str | None = Query(None, max_length=1000, description="Колонки через запятую"),
-    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    filters: str | None = Query(None, max_length=10000, description="JSON: список условий или дерево {op, items}"),
     search: str | None = Query(None, max_length=100, description="Поиск подстроки в текстовых колонках"),
     service: TableQueryService = Depends(get_table_service),
     current_user: UserModel = Depends(get_current_user),
@@ -240,7 +240,7 @@ async def table_totals(
 async def table_report(
     source: str,
     group_by: str = Query(..., min_length=1, max_length=64, description="Ключ колонки группировки"),
-    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    filters: str | None = Query(None, max_length=10000, description="JSON: список условий или дерево {op, items}"),
     service: TableQueryService = Depends(get_table_service),
     current_user: UserModel = Depends(get_current_user),
 ):
@@ -267,7 +267,7 @@ async def table_report(
 async def table_export(
     source: str,
     columns: str | None = Query(None, max_length=1000, description="Колонки через запятую"),
-    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    filters: str | None = Query(None, max_length=10000, description="JSON: список условий или дерево {op, items}"),
     sort: str | None = Query(None, max_length=1000, description="JSON-список ключей сортировки"),
     search: str | None = Query(None, max_length=100, description="Поиск подстроки в текстовых колонках"),
     format: Literal["csv", "xlsx"] = Query("csv", description="Формат файла"),
@@ -306,7 +306,7 @@ async def table_export(
 async def table_report_export(
     source: str,
     group_by: str = Query(..., min_length=1, max_length=64, description="Ключ колонки группировки"),
-    filters: str | None = Query(None, max_length=10000, description="JSON-список условий"),
+    filters: str | None = Query(None, max_length=10000, description="JSON: список условий или дерево {op, items}"),
     format: Literal["csv", "xlsx"] = Query("csv", description="Формат файла"),
     service: TableQueryService = Depends(get_table_service),
     current_user: UserModel = Depends(get_current_user),

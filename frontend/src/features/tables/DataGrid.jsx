@@ -39,7 +39,7 @@ const DEFAULT_COL_WIDTH = 160; // колонка без сохранённой �
 export function DataGrid({
     columns, items, sort, onSort, loading,
     editable = () => false, onEdit = () => ({ ok: true }), cellErrors = {}, pending = {}, users = [], usersById = {},
-    onEditingChange, onDeleteRow, onPasteText, onClearRange, onFillDown,
+    onEditingChange, onDeleteRow, onDuplicateRow, onPasteText, onClearRange, onFillDown,
     layout = null, onResizeColumn, onResetWidth, totals = null, aggregate = "sum", fills = {}, canFill = false, onFill,
     onUndo, onRedo, rules = [],
     columnAggs = {}, onSetColumnAggregate, onSetSort, onHideColumn, onToggleFreeze, onMoveColumn, onReorderColumns, onFilterColumn,
@@ -112,7 +112,8 @@ export function DataGrid({
     const sized = !!layout && Object.keys(layout.widths).length > 0;
     const frozen = !!layout?.freeze;
     const widthOf = c => layout?.widths[c.key] ?? DEFAULT_COL_WIDTH;
-    const tableWidth = sized ? columns.reduce((sum, c) => sum + widthOf(c), onDeleteRow ? 48 : 0) : undefined;
+    const actionsWidth = onDuplicateRow ? 88 : 48;
+    const tableWidth = sized ? columns.reduce((sum, c) => sum + widthOf(c), onDeleteRow ? actionsWidth : 0) : undefined;
 
     // Ширина колонки: тянем за правый край заголовка. Первое движение фиксирует ширину всех колонок (snapshot),
     // чтобы остальные не «прыгнули»; запоминается, когда кнопку отпустили.
@@ -267,7 +268,7 @@ export function DataGrid({
                 {sized && (
                     <colgroup>
                         {columns.map(c => <col key={c.key} style={{ width: widthOf(c) }} />)}
-                        {onDeleteRow && <col style={{ width: 48 }} />}
+                        {onDeleteRow && <col style={{ width: actionsWidth }} />}
                     </colgroup>
                 )}
                 <thead>
@@ -299,7 +300,9 @@ export function DataGrid({
                                         title={c.sortable ? "Щелчок — сортировка; Shift+щелчок — добавить к сортировке" : undefined}
                                         title={c.sortable ? "Сортировать" : "По этой колонке сортировать нельзя"}
                                     >
-                                        <span>{c.label}</span>
+                                        <span title={c.description ?? undefined}>{c.label}</span>
+                                        {c.required && <span className="tbl-ro-mark" role="img" aria-label="Обязательная" title="Обязательная колонка">*</span>}
+                                        {c.description && <span className="tbl-ro-mark" role="img" aria-label={c.description} title={c.description}>ⓘ</span>}
                                         {c.formula != null && <span className="tbl-ro-mark" role="img" aria-label="Формула" title={`Формула: ${c.formula}`}>ƒ</span>}
                                         {c.linked && <span className="tbl-ro-mark" title="Из связанной записи или расчётная: только чтение">🔒</span>}
                                         {dir && <span className="tbl-sort-mark" aria-hidden="true">{(sort?.length ?? 0) > 1 ? sortPosition(sort, c.key) : ""}{dir === "asc" ? "▲" : "▼"}</span>}
@@ -376,6 +379,7 @@ export function DataGrid({
                             })}
                             {onDeleteRow && (
                                 <td className="tbl-act-col">
+                                    {onDuplicateRow && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Дублировать строку ${row._id}`} title="Дублировать строку" onClick={() => onDuplicateRow(row)}>⧉</button>}
                                     <button type="button" className="btn btn-ghost btn-sm" aria-label={`Удалить строку ${row._id}`} title="Удалить строку" onClick={() => onDeleteRow(row)}>🗑</button>
                                 </td>
                             )}

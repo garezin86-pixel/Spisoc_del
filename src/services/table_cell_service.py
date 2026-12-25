@@ -127,7 +127,8 @@ class TableCellService:
         column = self._editable_column(columns, data.field)
         await self._apply(source_key, row_id, column, data, user)
         await logger.ainfo("table_cell_updated", source=source_key, row_id=row_id, field=column.key, user_id=user.id)
-        return await self._result(source_key, row_id, column, user)
+        result = await self._result(source_key, row_id, column, user)
+        return result.model_copy(update={"warnings": list(self.row_service.warnings)})
 
     async def _apply(self, source_key: str, row_id: int, column: ColumnDef, data: CellUpdate, user: UserModel) -> None:
         """Записать значение ячейки через сервис её вида (права, проверки, версия, аудит — как в карточке)."""
@@ -196,6 +197,7 @@ class TableCellService:
             rows=len(data.rows),
             cells=cells,
             errors=errors,
+            warnings=list(dict.fromkeys(self.row_service.warnings))[:50],
         )
 
     async def _paste_row(

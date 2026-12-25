@@ -19,6 +19,10 @@
 .tbl-multi { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
 .tbl-filter-error { color: var(--red); font-size: 0.88rem; }
 .tbl-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tbl-group { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; max-width: 100%; }
+.tbl-group-nested { border: 1px solid rgba(127, 127, 127, .35); border-radius: 8px; padding: 6px 8px; }
+.tbl-group-active { border-color: #6c8cff; border-width: 2px; }
+.tbl-group-op { width: auto; max-width: 100%; }
 .tbl-chip { display: inline-flex; align-items: center; gap: 6px; }
 .tbl-chip-x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font: inherit; opacity: 0.7; }
 .tbl-chip-x:hover { opacity: 1; }

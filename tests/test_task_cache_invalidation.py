@@ -184,3 +184,21 @@ class TestStaleListAfterChangeOutsideRouter:
             event.listen(Session, "after_commit", task_cache_invalidation._schedule)
 
         assert stale == {"status": "todo"}  # устарело: ровно то, что видел пользователь
+
+
+async def test_bot_process_gets_redis_and_bumps_the_version(session, monkeypatch):
+    """Бот работает отдельным процессом: без setup_cache() сброс из него молча не делал ничего."""
+    from src.bot import runner
+
+    redis = FakeAsyncRedis(server=FakeServer(), decode_responses=True)  # как src.core.redis.redis
+    monkeypatch.setattr(runner, "shared_redis", redis)
+    cache_manager.testing = False
+    cache_manager.redis = None  # состояние свежего процесса
+    cache_manager._bypass_until.clear()
+
+    runner.setup_cache()
+    author = await make_user(session)
+    await _task(session, author)
+    await wait_idle()
+
+    assert await redis.get("cache-version:tasks") is not None

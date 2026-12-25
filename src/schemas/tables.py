@@ -8,9 +8,12 @@
 from datetime import datetime
 from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-FilterOp = Literal["eq", "ne", "contains", "gt", "gte", "lt", "lte", "in", "is_null", "not_null"]
+FilterOp = Literal[
+    "eq", "ne", "contains", "starts_with", "ends_with", "gt", "gte", "lt", "lte", "between",
+    "today", "this_week", "this_month", "in", "not_in", "is_null", "not_null",
+]  # fmt: skip
 ColumnType = Literal["text", "number", "date", "datetime", "select", "user", "client", "deal", "boolean"]
 
 
@@ -20,6 +23,21 @@ class TableFilter(BaseModel):
     field: str = Field(..., min_length=1, max_length=64)
     op: FilterOp
     value: Any = None
+
+
+class TableFilterGroup(BaseModel):
+    """Группа условий: `and` — выполняются все, `or` — любое. Внутри условия и вложенные группы.
+
+    Лимиты (вложенность, число условий) проверяет TableQueryService."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["and", "or"]
+    items: list[Union["TableFilterGroup", TableFilter]] = Field(default_factory=list, max_length=20)
+
+
+# Фильтр целиком: дерево или прежний плоский список (читается как «И»)
+FilterSpec = Union[list[TableFilter], TableFilterGroup]
 
 
 class TableSort(BaseModel):
@@ -47,6 +65,8 @@ class ColumnSchema(BaseModel):
     ops: list[FilterOp] = Field(default_factory=list, description="Допустимые операции фильтра")
     options: Optional[list[str]] = Field(default=None, description="Допустимые значения для select")
     formula: Optional[str] = Field(None, description="Колонка вычисляется по этой формуле")
+    description: Optional[str] = None
+    required: bool = False
     groupable: bool = Field(False, description="По колонке можно строить сводку (`/report`)")
 
 
@@ -103,6 +123,7 @@ class CellUpdateResult(BaseModel):
     row: dict[str, Any] = Field(
         description="Обновлённая строка: `_id`, `_version`, изменённая колонка и колонки-подписи (например, owner_name)"
     )
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ReportTotal(BaseModel):
@@ -257,6 +278,7 @@ class PasteResult(BaseModel):
     rows: int
     cells: int
     errors: list[PasteError] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CellHistoryItem(BaseModel):

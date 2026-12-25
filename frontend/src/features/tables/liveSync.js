@@ -4,6 +4,8 @@
 //   { source, ids, reload, meta, sources } — источник таблицы (null — про список таблиц), изменённые строки,
 //   «перечитать страницу целиком», «изменились колонки», «изменился список таблиц».
 
+import { pruneFilters } from "./filterTree";
+
 /** Пауза, за которую события склеиваются в один запрос (как у списка задач и чата). */
 export const FLUSH_DELAY_MS = 300;
 
@@ -99,13 +101,13 @@ export function pruneToMeta(meta, { keys, filters, sort }, fallbackKeys) {
     const known = new Set(meta.columns.map(c => c.key));
     let nextKeys = keys.filter(k => known.has(k));
     if (!nextKeys.length) nextKeys = fallbackKeys;
-    const nextFilters = filters.filter(f => known.has(f.field));
+    const nextFilters = pruneFilters(filters, known);
     const nextSort = sort.filter(s => known.has(s.field));
     return {
         keys: nextKeys,
         filters: nextFilters,
         sort: nextSort,
-        filtersChanged: nextFilters.length !== filters.length,
+        filtersChanged: nextFilters !== filters,
         sortChanged: nextSort.length !== sort.length,
         keysChanged: nextKeys.length !== keys.length || nextKeys.some((k, i) => k !== keys[i]),
     };

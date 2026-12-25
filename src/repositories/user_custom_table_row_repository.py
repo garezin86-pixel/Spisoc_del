@@ -119,6 +119,13 @@ class UserCustomTableRowRepository:
             query = query.where(row.id != exclude_row_id)
         return [(row_id, v) for row_id, v in (await self.session.execute(query)).all()]
 
+    async def rows_without_value(self, table_id: int, column_id: int, value_attr: str) -> list[UserCustomTableRowModel]:
+        """Живые строки, у которых колонка не заполнена."""
+        cell, row = UserCustomTableCellModel, UserCustomTableRowModel
+        filled = select(cell.row_id).where(cell.column_id == column_id, getattr(cell, value_attr).isnot(None))
+        query = select(row).where(row.table_id == table_id, row.not_deleted_filter(), row.id.not_in(filled))
+        return list((await self.session.execute(query.order_by(row.id))).scalars().all())
+
     async def list_cells(self, row_ids: Sequence[int]) -> list[UserCustomTableCellModel]:
         if not row_ids:
             return []

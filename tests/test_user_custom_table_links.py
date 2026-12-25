@@ -75,7 +75,7 @@ async def test_link_columns_and_meta(client, world):
     for name, kind in (("Клиент", "client"), ("Сделка", "deal"), ("Менеджер", "user")):
         ref, label = by_key[k[name]], by_key[f"{k[name]}_name"]
         assert (ref["type"], ref["label"], ref["editable"], ref["linked"]) == (kind, f"{name} (id)", True, False)
-        assert ref["ops"] == ["eq", "ne", "in", "is_null", "not_null"]
+        assert ref["ops"] == ["eq", "ne", "in", "not_in", "is_null", "not_null"]
         assert (label["type"], label["label"], label["editable"], label["linked"]) == ("text", name, False, True)
     assert meta["default_columns"] == [
         k["Заметка"],

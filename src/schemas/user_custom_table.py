@@ -16,7 +16,19 @@ UNIQUE_COLUMN_TYPES = ("text", "number", "date", "select", "client", "deal", "us
 _LIMIT = 10**14 - 1
 
 
-def check_column_rules(data_type: str, is_unique: bool, min_value: Any, max_value: Any) -> None:
+REQUIRED_COLUMN_TYPES = UNIQUE_COLUMN_TYPES  # у флажка пустое = «нет», формулу не вводят
+DEFAULT_COLUMN_TYPES = ("text", "number", "date", "select", "boolean")
+
+
+def check_column_rules(
+    data_type: str,
+    is_unique: bool,
+    min_value: Any,
+    max_value: Any,
+    is_required: bool = False,
+    default_value: Optional[str] = None,
+    max_length: Optional[int] = None,
+) -> None:
     """Сочетаются ли настройки проверки с типом колонки. ValueError с понятным текстом."""
     if is_unique and data_type not in UNIQUE_COLUMN_TYPES:
         raise ValueError("Запрет повторов недоступен для флажка и формулы")
@@ -24,6 +36,14 @@ def check_column_rules(data_type: str, is_unique: bool, min_value: Any, max_valu
         raise ValueError("Диапазон задаётся только для числовой колонки")
     if min_value is not None and max_value is not None and min_value > max_value:
         raise ValueError("Минимум больше максимума")
+    if is_required and data_type not in REQUIRED_COLUMN_TYPES:
+        raise ValueError("Обязательность недоступна для флажка и формулы")
+    if default_value is not None and data_type not in DEFAULT_COLUMN_TYPES:
+        raise ValueError("Значение по умолчанию недоступно для связей и формул")
+    if default_value is not None and is_unique:
+        raise ValueError("У колонки с запретом повторов не может быть значения по умолчанию")
+    if max_length is not None and data_type != "text":
+        raise ValueError("Длина задаётся только для текстовой колонки")
 
 
 class UserTableColumnCreate(BaseModel):
@@ -44,6 +64,18 @@ class UserTableColumnCreate(BaseModel):
     is_unique: bool = Field(False, description="Запретить повторяющиеся значения (без учёта регистра)")
     min_value: Optional[float] = Field(None, ge=-_LIMIT, le=_LIMIT, description="Только для number")
     max_value: Optional[float] = Field(None, ge=-_LIMIT, le=_LIMIT, description="Только для number")
+    is_required: bool = False
+    default_value: Optional[str] = Field(
+        None, max_length=2000, description="Строкой: число, дата ГГГГ-ММ-ДД, значение списка, true/false"
+    )
+    description: Optional[str] = Field(None, max_length=500)
+    max_length: Optional[int] = Field(None, ge=1, le=2000, description="Только для text")
+    check_mode: Literal["block", "warn"] = "block"
+
+    @field_validator("default_value", "description")
+    @classmethod
+    def _blank(cls, v):
+        return (v or "").strip() or None
 
     @field_validator("name")
     @classmethod
@@ -52,7 +84,15 @@ class UserTableColumnCreate(BaseModel):
 
     @model_validator(mode="after")
     def _check_options(self):
-        check_column_rules(self.data_type, self.is_unique, self.min_value, self.max_value)
+        check_column_rules(
+            self.data_type,
+            self.is_unique,
+            self.min_value,
+            self.max_value,
+            self.is_required,
+            self.default_value,
+            self.max_length,
+        )
         if self.data_type == "select":
             self.options = _options(self.options or [])
         elif self.options is not None:
@@ -78,8 +118,18 @@ class UserTableColumnUpdate(BaseModel):
     is_unique: Optional[bool] = None
     min_value: Optional[float] = Field(default=None, ge=-_LIMIT, le=_LIMIT)  # null убирает границу
     max_value: Optional[float] = Field(default=None, ge=-_LIMIT, le=_LIMIT)
+    is_required: Optional[bool] = None
+    default_value: Optional[str] = Field(default=None, max_length=2000)  # null или "" убирает
+    description: Optional[str] = Field(default=None, max_length=500)
+    max_length: Optional[int] = Field(default=None, ge=1, le=2000)
+    check_mode: Optional[Literal["block", "warn"]] = None
 
-    @field_validator("is_unique")
+    @field_validator("default_value", "description")
+    @classmethod
+    def _blank(cls, v):
+        return (v or "").strip() or None
+
+    @field_validator("is_unique", "is_required", "check_mode")
     @classmethod
     def _u(cls, v):
         if v is None:
@@ -128,6 +178,11 @@ class UserTableColumnSchema(BaseModel):
     is_unique: bool = False
     min_value: Optional[float] = None
     max_value: Optional[float] = None
+    is_required: bool = False
+    default_value: Optional[str] = None
+    description: Optional[str] = None
+    max_length: Optional[int] = None
+    check_mode: str = "block"
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -250,6 +305,7 @@ class UserTableRowSchema(BaseModel):
     created_by_id: Optional[int] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = Field(None, description="Версия строки: передавайте как `version` при правке")
+    warnings: list[str] = Field(default_factory=list, description="Нарушения колонок в режиме «предупреждение»")
 
 
 class UserTableRowsPage(BaseModel):

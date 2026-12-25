@@ -54,7 +54,7 @@ from src.schemas.user_table_import import (
 from src.services import user_custom_table_row_service as row_limits
 from src.services import user_custom_table_service as table_limits
 from src.services.client_import_service import ClientImportError, _cell_text, _parse_date, read_table
-from src.services.column_rules import normalize, range_error
+from src.services.column_rules import default_of, normalize, value_error
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.value_coercion import MAX_NUMBER, MAX_TEXT_LENGTH
 
@@ -291,7 +291,15 @@ class UserTableImportService:
         errors: list[ImportIssue],
         warnings: list[ImportIssue],
     ) -> list[tuple[int, list[Any]]]:
-        """Диапазон и запрет повторов: нарушающее значение остаётся пустым, в отчёте — предупреждение."""
+        """Значения по умолчанию, обязательность, диапазон, длина и повторы. Колонки с умолчанием, которых нет в файле,
+        добавляются к `targets`. Нарушение в режиме запрета оставляет значение пустым, строка без обязательного
+        значения пропускается."""
+        mapped = {t.key for t in targets}
+        for key, column in columns.items():
+            if key not in mapped and (column.default_value is not None or column.is_required):
+                targets.append(_Target(-1, column.name, column.data_type, column.options, key))
+                for _number, values in valid:
+                    values.append(None)
         checked = [columns[t.key] for t in targets]
         await self.row_repo.lock_columns([c.id for c in checked if c.is_unique])
         taken: dict[int, set] = {}
@@ -302,24 +310,34 @@ class UserTableImportService:
                 taken[column.id] = {normalize(value) for _row, value in found}
         result = []
         for number, values in valid:
+            missing = None
+            accepted: list[tuple[int, Any]] = []
             for i, column in enumerate(checked):
                 value = values[i]
                 if value is None:
-                    continue
-                problem = (
-                    range_error(column.min_value, column.max_value, value) if column.data_type == "number" else None
+                    value = values[i] = default_of(column)
+                if value is not None:
+                    problem = value_error(column, value)
+                    if column.is_unique and normalize(value) in taken[column.id]:
+                        problem = problem or "такое значение уже есть"
+                    if problem:
+                        warnings.append(ImportIssue(row=number, message=f"«{column.name}»: {problem}"))
+                        if column.check_mode != "warn":
+                            value = values[i] = None
+                if value is None and column.is_required:
+                    missing = column.name
+                if value is not None and column.is_unique:
+                    accepted.append((column.id, normalize(value)))
+            if missing:
+                errors.append(
+                    ImportIssue(row=number, message=f"не заполнена обязательная колонка «{missing}» — пропущена")
                 )
-                if problem is None and column.is_unique:
-                    if normalize(value) in taken[column.id]:
-                        problem = "такое значение уже есть"
-                    else:
-                        taken[column.id].add(normalize(value))
-                if problem:
-                    warnings.append(ImportIssue(row=number, message=f"«{column.name}»: {problem}"))
-                    values[i] = None
+                continue
             if all(v is None for v in values):
                 errors.append(ImportIssue(row=number, message="в строке не осталось ни одного значения — пропущена"))
                 continue
+            for column_id, key_value in accepted:  # пропущенная строка значения не занимает
+                taken[column_id].add(key_value)
             result.append((number, values))
         return result
 

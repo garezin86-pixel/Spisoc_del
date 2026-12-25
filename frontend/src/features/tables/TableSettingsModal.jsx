@@ -7,7 +7,7 @@ import {
 } from "./tablesApi";
 import {
     COLUMN_TYPES_WITH_FORMULA, FORMULA_HINT, MAX_MEMBERS, addableUsers, columnsPayload, membersPayload, moveColumnRequests,
-    UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
+    DEFAULT_TYPES, UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
     validateTableName,
 } from "./userTables";
 
@@ -20,9 +20,14 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
     const [formula, setFormula] = useState(column.formula ?? "");
     useEffect(() => { setName(column.name); setOptions(optionsText(column.options)); setFormula(column.formula ?? ""); }, [column.name, column.options, column.formula]);
     const [rules, setRules] = useState(() => rulesDraft(column));
-    useEffect(() => { setRules(rulesDraft(column)); }, [column.is_unique, column.min_value, column.max_value]);
+    useEffect(() => { setRules(rulesDraft(column)); }, [
+        column.is_unique, column.min_value, column.max_value, column.is_required, column.default_value,
+        column.description, column.max_length, column.check_mode,
+    ]);
     // у своих полей CRM (CustomFieldsModal) этих настроек нет: признак — поле is_unique в ответе сервера
-    const hasRules = column.is_unique !== undefined && UNIQUE_TYPES.includes(column.data_type);
+    const hasRules = column.is_unique !== undefined;
+    const canCheck = UNIQUE_TYPES.includes(column.data_type);
+    const setRule = (key, value) => setRules(r => ({ ...r, [key]: value }));
     const checked = hasRules ? rulesPatch(column, rules) : { patch: {} };
 
     const isSelect = column.data_type === "select";
@@ -59,17 +64,62 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
             )}
             {hasRules && (
                 <div className="tbl-rule-row">
-                    <label className="tbl-hint">
-                        <input type="checkbox" checked={rules.unique} disabled={busy} onChange={e => setRules(r => ({ ...r, unique: e.target.checked }))} />
-                        {" "}Запретить повторы
-                    </label>
+                    <input
+                        className="form-input" placeholder="Описание (подсказка в заголовке)" maxLength={500} value={rules.description} disabled={busy}
+                        aria-label={`Описание колонки «${column.name}»`} onChange={e => setRule("description", e.target.value)}
+                    />
+                    {canCheck && (
+                        <>
+                            <label className="tbl-hint">
+                                <input type="checkbox" checked={rules.required} disabled={busy} onChange={e => setRule("required", e.target.checked)} />
+                                {" "}Обязательная
+                            </label>
+                            <label className="tbl-hint">
+                                <input type="checkbox" checked={rules.unique} disabled={busy} onChange={e => setRule("unique", e.target.checked)} />
+                                {" "}Запретить повторы
+                            </label>
+                        </>
+                    )}
                     {column.data_type === "number" && [["min", "от"], ["max", "до"]].map(([key, label]) => (
                         <input
                             key={key} className="form-input" inputMode="decimal" placeholder={label} value={rules[key]} disabled={busy}
                             aria-label={`Допустимое значение ${label} в колонке «${column.name}»`} style={{ maxWidth: 110 }}
-                            onChange={e => setRules(r => ({ ...r, [key]: e.target.value }))}
+                            onChange={e => setRule(key, e.target.value)}
                         />
                     ))}
+                    {column.data_type === "text" && (
+                        <input
+                            className="form-input" inputMode="numeric" placeholder="макс. длина" value={rules.maxLength} disabled={busy}
+                            aria-label={`Максимальная длина в колонке «${column.name}»`} style={{ maxWidth: 130 }}
+                            onChange={e => setRule("maxLength", e.target.value)}
+                        />
+                    )}
+                    {DEFAULT_TYPES.includes(column.data_type) && (column.data_type === "select" || column.data_type === "boolean" ? (
+                        <select
+                            className="form-input" value={rules.defaultValue} disabled={busy} style={{ width: "auto" }}
+                            aria-label={`Значение по умолчанию в колонке «${column.name}»`} onChange={e => setRule("defaultValue", e.target.value)}
+                        >
+                            <option value="">без значения по умолчанию</option>
+                            {(column.data_type === "boolean" ? [["true", "да"], ["false", "нет"]] : (column.options ?? []).map(o => [o, o])).map(([value, label]) => (
+                                <option key={value} value={value}>{label}</option>
+                            ))}
+                        </select>
+                    ) : (
+                        <input
+                            className="form-input" type={column.data_type === "date" ? "date" : "text"} placeholder="по умолчанию" value={rules.defaultValue}
+                            disabled={busy} aria-label={`Значение по умолчанию в колонке «${column.name}»`} style={{ maxWidth: 170 }}
+                            onChange={e => setRule("defaultValue", e.target.value)}
+                        />
+                    ))}
+                    {canCheck && (
+                        <select
+                            className="form-input" value={rules.checkMode} disabled={busy} style={{ width: "auto" }}
+                            aria-label="Что делать при нарушении повторов, диапазона или длины" onChange={e => setRule("checkMode", e.target.value)}
+                        >
+                            <option value="block">нарушения запрещать</option>
+                            <option value="warn">только предупреждать</option>
+                        </select>
+                    )}
                     {checked.error && <span className="tbl-hint" role="alert">{checked.error}</span>}
                 </div>
             )}

@@ -491,3 +491,22 @@ async def find_duplicates(
 ):
     keys = [k.strip() for k in columns.split(",") if k.strip()]
     return await get_user_table_row_service(session).find_duplicates(table_id, keys, current_user)
+
+
+@router.post(
+    "/{table_id}/rows/{row_id}/duplicate",
+    response_model=UserTableRowSchema,
+    status_code=201,
+    summary="Дублировать строку",
+    description="Значения колонок с запретом повторов не копируются. `values` заменяют скопированные значения.",
+    responses={404: {"description": "Строка не найдена"}, 422: {"description": "Не заполнены обязательные колонки"}},
+)
+async def duplicate_row(
+    table_id: int,
+    row_id: int,
+    session: SessionDep,
+    data: UserTableRowCreate | None = None,
+    current_user: UserModel = Depends(get_current_user),
+):
+    service = get_user_table_row_service(session)
+    return await service.duplicate_row(table_id, row_id, data or UserTableRowCreate(), current_user)

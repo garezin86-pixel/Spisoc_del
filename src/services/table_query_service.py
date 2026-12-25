@@ -11,23 +11,25 @@
 """
 
 import math
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 
 from src.models.user import UserModel
 from src.repositories.table_repository import TableRepository
 from src.schemas.tables import (
     ColumnSchema,
     CurrencyTotals,
+    FilterSpec,
     MeasureSchema,
     ReportGroup,
     ReportTotal,
     SourceSchema,
     TableFilter,
+    TableFilterGroup,
     TableMetaSchema,
     TableReportSchema,
     TableRowsSchema,
@@ -37,6 +39,7 @@ from src.schemas.tables import (
 )
 from src.services.crm_export_service import MAX_EXPORT_ROWS
 from src.services.crm_export_service import PAGE as EXPORT_PAGE
+from src.services.table_filters import RELATIVE_OPS, day_start_utc, relative_range, structure_error, today_local
 from src.services.table_registry import (
     OPS_BY_TYPE,
     SOURCES,
@@ -140,6 +143,8 @@ class TableQueryService:
                     options=list(c.options) if c.options else None,
                     groupable=c.groupable,
                     formula=c.formula,
+                    description=c.description,
+                    required=c.required,
                 )
                 for c in columns.values()
             ],
@@ -214,20 +219,30 @@ class TableQueryService:
             return expr.is_(None)
         if flt.op == "not_null":
             return expr.is_not(None)
-        if flt.op == "in":
+        if flt.op in ("in", "not_in"):
             if not isinstance(flt.value, list) or not flt.value:
-                raise _bad(f"Для «in» по колонке «{col.key}» нужен непустой список")
+                raise _bad(f"Для «{flt.op}» по колонке «{col.key}» нужен непустой список")
             if len(flt.value) > MAX_IN_VALUES:
-                raise _bad(f"В списке «in» не больше {MAX_IN_VALUES} значений")
-            return expr.in_([self._coerce_scalar(col, v) for v in flt.value])
+                raise _bad(f"В списке «{flt.op}» не больше {MAX_IN_VALUES} значений")
+            values = [self._coerce_scalar(col, v) for v in flt.value]
+            if flt.op == "in":
+                return expr.in_(values)
+            return expr.not_in(values) | expr.is_(None)  # как «не равно»: пустые не теряются
+        if flt.op in RELATIVE_OPS or flt.op == "between":
+            return self._period(col, flt)
 
         value = self._coerce_scalar(col, flt.value)
         if flt.op == "eq":
             return expr == value
         if flt.op == "ne":
             return (expr != value) | expr.is_(None)  # «не равно» не должно терять пустые значения
-        if flt.op == "contains":
-            return expr.ilike(_like_pattern(str(value)), escape="\\")
+        if flt.op in ("contains", "starts_with", "ends_with"):
+            pattern = _like_pattern(str(value))  # «%текст%» с экранированными знаками подстановки
+            if flt.op == "starts_with":
+                pattern = pattern[1:]
+            elif flt.op == "ends_with":
+                pattern = pattern[:-1]
+            return expr.ilike(pattern, escape="\\")
         if flt.op == "gt":
             return expr > value
         if flt.op == "gte":
@@ -235,6 +250,35 @@ class TableQueryService:
         if flt.op == "lt":
             return expr < value
         return expr <= value  # lte
+
+    def _period(self, col: ColumnDef, flt: TableFilter) -> Any:
+        """«С — по» и относительные периоды: обе границы включительно."""
+        if flt.op == "between":
+            if not isinstance(flt.value, list) or len(flt.value) != 2:
+                raise _bad(f"Для периода по колонке «{col.key}» нужны две даты: с и по")
+            bounds = [self._coerce_scalar(col, v) for v in flt.value]
+            first, last = [b.date() if isinstance(b, datetime) else b for b in bounds]
+            if first > last:
+                raise _bad(f"В периоде по колонке «{col.key}» начало позже конца")
+        else:
+            first, last = relative_range(flt.op, today_local())
+        if col.type == "datetime":
+            return and_(col.expr >= day_start_utc(first), col.expr < day_start_utc(last + timedelta(days=1)))
+        return and_(col.expr >= first, col.expr <= last)
+
+    def _filter_clauses(self, columns: dict[str, ColumnDef], spec: FilterSpec) -> list[Any]:
+        """Плоский список — условия через «И»; дерево — одно составное условие в скобках."""
+        if isinstance(spec, list):
+            return [self._condition(columns, f) for f in spec]
+        if not spec.items:
+            return []
+        parts: list[Any] = []
+        for item in spec.items:
+            if isinstance(item, TableFilterGroup):
+                parts.extend(self._filter_clauses(columns, item))
+            else:
+                parts.append(self._condition(columns, item))
+        return [and_(*parts) if spec.op == "and" else or_(*parts)]
 
     def _order(self, source: SourceDef, columns: dict[str, ColumnDef], sorts: list[TableSort]) -> list[Any]:
         order: list[Any] = []
@@ -286,14 +330,15 @@ class TableQueryService:
 
     # ── запрос ───────────────────────────────────────────────────────────────
     @staticmethod
-    def _check_limits(filters: list[TableFilter], sorts: list[TableSort]) -> None:
-        if len(filters) > MAX_FILTERS:
-            raise _bad(f"Не больше {MAX_FILTERS} условий фильтра")
+    def _check_limits(filters: FilterSpec, sorts: list[TableSort]) -> None:
+        problem = structure_error(filters, MAX_FILTERS)
+        if problem:
+            raise _bad(problem)
         if len(sorts) > MAX_SORTS:
             raise _bad(f"Не больше {MAX_SORTS} ключей сортировки")
 
     def _conditions(
-        self, source: SourceDef, available: dict[str, ColumnDef], workspace_id: int, filters: list[TableFilter]
+        self, source: SourceDef, available: dict[str, ColumnDef], workspace_id: int, filters: FilterSpec
     ) -> list[Any]:
         """Условия выборки: своя компания, живые записи источника и условия пользователя (проверенные по реестру)."""
         model = source.model
@@ -301,7 +346,7 @@ class TableQueryService:
             model.workspace_id == workspace_id,
             model.not_deleted_filter(),
             *source.extra_conditions(),
-            *[self._condition(available, f) for f in filters],
+            *self._filter_clauses(available, filters),
         ]
 
     async def query(
@@ -309,7 +354,7 @@ class TableQueryService:
         source_key: str,
         current_user: UserModel,
         columns: list[str] | None,
-        filters: list[TableFilter],
+        filters: FilterSpec,
         sorts: list[TableSort],
         page: int,
         size: int,
@@ -343,7 +388,7 @@ class TableQueryService:
         source_key: str,
         current_user: UserModel,
         columns: list[str] | None,
-        filters: list[TableFilter],
+        filters: FilterSpec,
         search: str | None = None,
     ) -> TableTotalsSchema:
         """Количество, сумма, среднее, минимум и максимум числовых колонок по ВСЕМ строкам, подходящим под условия.
@@ -473,7 +518,7 @@ class TableQueryService:
         source_key: str,
         current_user: UserModel,
         columns: list[str],
-        filters: list[TableFilter],
+        filters: FilterSpec,
         sorts: list[TableSort],
     ) -> None:
         """Проверяет набор колонок, фильтров и сортировки по реестру, не читая данные (для сохранённых видов, этап 8):
@@ -482,13 +527,12 @@ class TableQueryService:
         self._check_limits(filters, sorts)
         source, available = await self._resolve(source_key, current_user)
         self._select_columns(source, available, columns or None)
-        for flt in filters:
-            self._condition(available, flt)
+        self._filter_clauses(available, filters)
         self._order(source, available, sorts)
 
     # ── сводка (этап 9) ──────────────────────────────────────────────────────
     async def report(
-        self, source_key: str, current_user: UserModel, group_by: str, filters: list[TableFilter]
+        self, source_key: str, current_user: UserModel, group_by: str, filters: FilterSpec
     ) -> TableReportSchema:
         """Строки источника по условиям, сгруппированные по колонке: количество и суммы отдельно по валютам.
 
@@ -558,7 +602,7 @@ class TableQueryService:
         source_key: str,
         current_user: UserModel,
         columns: list[str] | None,
-        filters: list[TableFilter],
+        filters: FilterSpec,
         sorts: list[TableSort],
         search: str | None = None,
     ) -> tuple[SourceDef, list[ColumnDef], list[dict[str, Any]]]:

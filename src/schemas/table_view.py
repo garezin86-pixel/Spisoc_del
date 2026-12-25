@@ -6,12 +6,11 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.schemas.tables import TableFilter, TableSort
+from src.schemas.tables import FilterSpec, TableSort
 
 ViewVisibility = Literal["private", "shared"]
 
 MAX_VIEW_COLUMNS = 60  # с запасом над колонками источника: реестр плюс 30 своих полей двух сущностей
-MAX_VIEW_FILTERS = 20  # как MAX_FILTERS запроса таблицы
 MAX_VIEW_SORTS = 3  # как MAX_SORTS запроса таблицы
 
 
@@ -38,7 +37,7 @@ class TableViewCreate(BaseModel):
         max_length=MAX_VIEW_COLUMNS,
         description="Ключи колонок в порядке показа; пусто — по умолчанию",
     )
-    filters: list[TableFilter] = Field(default_factory=list, max_length=MAX_VIEW_FILTERS)
+    filters: FilterSpec = Field(default_factory=list)
     sort: list[TableSort] = Field(default_factory=list, max_length=MAX_VIEW_SORTS)
 
     @field_validator("name")
@@ -60,7 +59,7 @@ class TableViewUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     visibility: Optional[ViewVisibility] = None
     columns: Optional[list[str]] = Field(default=None, max_length=MAX_VIEW_COLUMNS)
-    filters: Optional[list[TableFilter]] = Field(default=None, max_length=MAX_VIEW_FILTERS)
+    filters: Optional[FilterSpec] = None
     sort: Optional[list[TableSort]] = Field(default=None, max_length=MAX_VIEW_SORTS)
 
     @field_validator("name")
@@ -98,7 +97,7 @@ class TableViewSchema(BaseModel):
     owner_id: Optional[int] = None
     can_edit: bool = Field(False, description="Может ли текущий пользователь менять и удалять вид")
     columns: list[str]
-    filters: list[TableFilter]
+    filters: FilterSpec
     sort: list[TableSort]
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

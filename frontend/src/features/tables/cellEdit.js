@@ -99,7 +99,7 @@ export function needsReload(error) {
 export async function saveCell({ rowId, field, value, version, patchCell }) {
     try {
         const result = await patchCell({ rowId, field, value, version });
-        return { status: "saved", row: result.row, version: result.version };
+        return { status: "saved", row: result.row, version: result.version, ...(result.warnings?.length ? { warnings: result.warnings } : {}) };
     } catch (error) {
         return { status: "error", error, message: messageForError(error), reload: needsReload(error) };
     }

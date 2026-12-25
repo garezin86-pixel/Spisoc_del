@@ -1,6 +1,8 @@
 // Чистая логика Smart Tables: запрос строк, формат значений, фильтры, сортировка, выбор колонок.
 // Без React и без обращений к браузеру (хранилище передаётся параметром) — поэтому покрыта тестами (tableLogic.test.js).
 
+import { filtersParam } from "./filterTree";
+
 export const PAGE_SIZE = 50;
 export const MAX_IN_VALUES = 100; // столько же принимает сервер в операции «одно из»
 
@@ -9,7 +11,8 @@ export const MAX_IN_VALUES = 100; // столько же принимает се
 export function buildRowsQuery({ columns, filters, sort, search, page = 1, size = PAGE_SIZE }) {
     const qs = new URLSearchParams();
     if (columns?.length) qs.set("columns", columns.join(","));
-    if (filters?.length) qs.set("filters", JSON.stringify(filters));
+    const where = filtersParam(filters);
+    if (where) qs.set("filters", where);
     if (sort?.length) qs.set("sort", JSON.stringify(sort));
     if (search?.trim()) qs.set("search", search.trim());
     qs.set("page", String(page));
@@ -21,7 +24,8 @@ export function buildRowsQuery({ columns, filters, sort, search, page = 1, size 
 export function buildTotalsQuery({ columns, filters, search }) {
     const qs = new URLSearchParams();
     if (columns?.length) qs.set("columns", columns.join(","));
-    if (filters?.length) qs.set("filters", JSON.stringify(filters));
+    const where = filtersParam(filters);
+    if (where) qs.set("filters", where);
     if (search?.trim()) qs.set("search", search.trim());
     return qs.toString();
 }
@@ -113,7 +117,14 @@ const OP_LABELS = {
     gte: "не меньше",
     lt: "меньше",
     lte: "не больше",
+    starts_with: "начинается с",
+    ends_with: "заканчивается на",
+    between: "в периоде",
+    today: "— сегодня",
+    this_week: "— эта неделя",
+    this_month: "— этот месяц",
     in: "одно из",
+    not_in: "не из списка",
     is_null: "пусто",
     not_null: "не пусто",
 };
@@ -124,7 +135,9 @@ export function opLabel(op, type) {
     return OP_LABELS[op] ?? op;
 }
 
-export const opNeedsValue = op => op !== "is_null" && op !== "not_null";
+const NO_VALUE_OPS = ["is_null", "not_null", "today", "this_week", "this_month"];
+export const opNeedsValue = op => !NO_VALUE_OPS.includes(op);
+export const isListOp = op => op === "in" || op === "not_in";
 
 /** Колонки, по которым можно фильтровать. */
 export function filterableColumns(columns) {
@@ -177,7 +190,15 @@ function parseOne(column, raw) {
  */
 export function parseFilterValue(column, op, raw) {
     if (!opNeedsValue(op)) return { ok: true, value: undefined };
-    if (op === "in") {
+    if (op === "between") {
+        const [from, to] = Array.isArray(raw) ? raw : [];
+        const first = parseOne(column, from);
+        const last = parseOne(column, to);
+        if (!first.ok || !last.ok) return { ok: false, error: "Укажите обе даты" };
+        if (first.value > last.value) return { ok: false, error: "Начало периода позже конца" };
+        return { ok: true, value: [first.value, last.value] };
+    }
+    if (isListOp(op)) {
         const parts = Array.isArray(raw) ? raw : String(raw ?? "").split(",").map(s => s.trim()).filter(Boolean);
         if (!parts.length) return { ok: false, error: "Укажите хотя бы одно значение" };
         if (parts.length > MAX_IN_VALUES) return { ok: false, error: `Не больше ${MAX_IN_VALUES} значений` };
@@ -204,7 +225,7 @@ export function describeFilter(filter, columns) {
     const op = opLabel(filter.op, column?.type);
     if (!opNeedsValue(filter.op)) return `${label} ${op}`;
     const show = v => (column ? formatCell(v, column) || String(v) : String(v));
-    const value = Array.isArray(filter.value) ? filter.value.map(show).join(", ") : show(filter.value);
+    const value = Array.isArray(filter.value) ? filter.value.map(show).join(filter.op === "between" ? " — " : ", ") : show(filter.value);
     return `${label} ${op} ${value}`;
 }
 

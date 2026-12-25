@@ -41,14 +41,14 @@ GROUPABLE_VALUE_TYPES = ("select", "boolean")
 
 # Допустимые операции фильтра по типу колонки
 OPS_BY_TYPE: dict[str, tuple[str, ...]] = {
-    "text": ("eq", "ne", "contains", "in", "is_null", "not_null"),
+    "text": ("eq", "ne", "contains", "starts_with", "ends_with", "in", "is_null", "not_null"),
     "number": ("eq", "ne", "gt", "gte", "lt", "lte", "in", "is_null", "not_null"),
-    "date": ("eq", "gt", "gte", "lt", "lte", "is_null", "not_null"),
-    "datetime": ("eq", "gt", "gte", "lt", "lte", "is_null", "not_null"),
-    "select": ("eq", "ne", "in", "is_null", "not_null"),
-    "user": ("eq", "ne", "in", "is_null", "not_null"),
-    "client": ("eq", "ne", "in", "is_null", "not_null"),
-    "deal": ("eq", "ne", "in", "is_null", "not_null"),
+    "date": ("eq", "gt", "gte", "lt", "lte", "between", "today", "this_week", "this_month", "is_null", "not_null"),
+    "datetime": ("eq", "gt", "gte", "lt", "lte", "between", "today", "this_week", "this_month", "is_null", "not_null"),
+    "select": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
+    "user": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
+    "client": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
+    "deal": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
     "boolean": ("eq",),
 }
 
@@ -73,6 +73,8 @@ class ColumnDef:
     groupable: bool = False
     group_id: Any = None
     formula: str | None = None  # текст формулы с названиями колонок (для значка в заголовке)
+    description: str | None = None
+    required: bool = False
 
 
 @dataclass(frozen=True)
@@ -472,6 +474,7 @@ def user_table_source(
                     expr=to_sql(column.formula, number_exprs) if column.formula else cast(null(), Numeric),
                     editable=False,
                     formula=formula_display(column.formula, columns) or "",
+                    description=column.description,
                 )
             )
             default_keys.append(column.key)
@@ -494,6 +497,8 @@ def user_table_source(
                     expr=expr,
                     editable=True,
                     companions=(f"{column.key}_name",),
+                    description=column.description,
+                    required=column.is_required,
                 )
             )
             user_columns.append(
@@ -505,6 +510,8 @@ def user_table_source(
                     linked=True,
                     groupable=True,
                     group_id=expr,
+                    description=column.description,
+                    required=column.is_required,
                 )
             )
             default_keys.append(f"{column.key}_name")
@@ -515,6 +522,8 @@ def user_table_source(
                 label=column.name,
                 type=column.data_type,
                 expr=expr,
+                description=column.description,
+                required=column.is_required,
                 editable=True,
                 options=tuple(column.options or ()) if column.data_type == "select" else None,
                 groupable=column.data_type in GROUPABLE_VALUE_TYPES,

@@ -231,24 +231,71 @@ export const rulesDraft = column => ({
     unique: Boolean(column.is_unique),
     min: column.min_value ?? "",
     max: column.max_value ?? "",
+    required: Boolean(column.is_required),
+    defaultValue: column.default_value ?? "",
+    description: column.description ?? "",
+    maxLength: column.max_length ?? "",
+    checkMode: column.check_mode ?? "block",
 });
 
-/** Что отправить в PATCH по черновику правил: { patch } или { error }. Пустая граница убирает её (null). */
+export const DEFAULT_TYPES = ["text", "number", "date", "select", "boolean"];
+
+const toNumber = raw => {
+    const text = String(raw).replace(/\s/g, "").replace(",", ".");
+    return text === "" ? null : Number(text);
+};
+
+/** Что отправить в PATCH по черновику правил: { patch } или { error }. Пустое поле убирает настройку (null).
+ *  Поля, которых в черновике нет, не трогаются. */
 export function rulesPatch(column, draft) {
     const patch = {};
-    if (draft.unique !== Boolean(column.is_unique)) patch.is_unique = draft.unique;
+    const set = (field, value, current) => { if (value !== current) patch[field] = value; };
+    set("is_unique", draft.unique, Boolean(column.is_unique));
     if (column.data_type === "number") {
         const bounds = {};
         for (const [field, raw] of [["min_value", draft.min], ["max_value", draft.max]]) {
-            const text = String(raw).replace(/\s/g, "").replace(",", ".");
-            const value = text === "" ? null : Number(text);
+            const value = toNumber(raw);
             if (value !== null && !Number.isFinite(value)) return { error: "Граница диапазона должна быть числом" };
             bounds[field] = value;
-            if (value !== (column[field] ?? null)) patch[field] = value;
+            set(field, value, column[field] ?? null);
         }
         if (bounds.min_value !== null && bounds.max_value !== null && bounds.min_value > bounds.max_value) {
             return { error: "Минимум больше максимума" };
         }
     }
+    if (draft.required !== undefined) set("is_required", draft.required, Boolean(column.is_required));
+    if (draft.description !== undefined) set("description", draft.description.trim() || null, column.description ?? null);
+    if (draft.checkMode !== undefined) set("check_mode", draft.checkMode, column.check_mode ?? "block");
+    if (draft.defaultValue !== undefined) {
+        let value = String(draft.defaultValue).trim();
+        if (column.data_type === "number") value = value.replace(/\s/g, "").replace(",", ".");
+        set("default_value", value || null, column.default_value ?? null);
+    }
+    if (column.data_type === "text" && draft.maxLength !== undefined) {
+        const value = toNumber(draft.maxLength);
+        if (value !== null && !(Number.isInteger(value) && value >= 1 && value <= 2000)) return { error: "Длина — целое от 1 до 2000" };
+        set("max_length", value, column.max_length ?? null);
+    }
     return { patch };
+}
+
+// ─── Новая строка и копия строки при обязательных колонках ────────────────────
+const isFilledByUser = c => c.is_required && c.data_type !== "formula";
+
+/** Что спросить перед «+ строка»: обязательные колонки без значения по умолчанию. */
+export const fieldsForNewRow = columns => columns.filter(c => isFilledByUser(c) && (c.default_value ?? null) === null);
+
+/** Что спросить перед копией: обязательные с запретом повторов — их значения не копируются. */
+export const fieldsForCopy = columns => columns.filter(c => isFilledByUser(c) && c.is_unique);
+
+/** Черновик формы → values запроса: { values } или { error } с названием незаполненной колонки. */
+export function rowValues(fields, draft) {
+    const values = {};
+    for (const column of fields) {
+        let value = String(draft[column.key] ?? "").trim();
+        if (!value) return { error: `Заполните «${column.name}»` };
+        if (column.data_type === "number") value = value.replace(/\s/g, "").replace(",", ".");
+        values[column.key] = value;
+    }
+    return { values };
 }
