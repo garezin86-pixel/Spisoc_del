@@ -93,7 +93,6 @@ def test_canonicalize_replaces_names_with_keys_ignoring_case_and_spaces():
         ("2 + 2", "нет ни одной колонки"),
         ("{Нет такой} * 2", "нет в таблице"),
         ("{Название} * 2", "не числовая"),
-        ("{Сумма} * 2", "сама вычисляется"),
     ],
 )
 def test_canonicalize_rejects_bad_references(text, fragment):
@@ -301,13 +300,13 @@ async def test_bad_formulas_are_rejected_with_a_reason(client, world):
     assert stray.status_code == 422
 
 
-async def test_formula_cannot_reference_another_formula_or_be_set_at_table_creation(client, world):
+async def test_formula_can_reference_another_formula_but_not_be_set_at_table_creation(client, world):
     h = await _headers(client, world[2], "owner")
     table = await _table(client, h)
     first = await _formula(client, h, table)
     assert first.status_code == 201
     second = await _formula(client, h, table, name="Ещё", formula="{Сумма} + 1")
-    assert second.status_code == 422 and "вычисляется по формуле" in second.text
+    assert second.status_code == 201, second.text  # этап 7: формула на формулу разрешена
     at_creation = await client.post(
         URL,
         json={"name": "Сразу", "columns": [_col("Цена", "number"), _col("Итого", "formula", formula="{Цена}")]},

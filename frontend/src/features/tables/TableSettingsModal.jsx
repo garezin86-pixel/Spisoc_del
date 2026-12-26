@@ -6,17 +6,18 @@ import { convertUserColumn,
     updateUserTable,
 } from "./tablesApi";
 import {
-    COLUMN_TYPES_WITH_FORMULA, FORMULA_HINT, MAX_MEMBERS, addableUsers, columnsPayload, membersPayload, moveColumnRequests,
+    COLUMN_TYPES_WITH_FORMULA, MAX_MEMBERS, addableUsers, columnsPayload, membersPayload, moveColumnRequests,
     DEFAULT_TYPES, REQUIRED_TYPES, UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
     validateTableName,
 } from "./userTables";
+import { FormulaInput } from "./FormulaInput";
 import { CURRENCIES, LENGTH_TYPES, NUMERIC_TYPES, OPTION_TYPES } from "./columnKinds";
 import { ConvertType } from "./ConvertType";
 
 const TABS = [["general", "Общее"], ["columns", "Колонки"], ["members", "Участники"]];
 
 // Одна колонка (или своё поле, см. CustomFieldsModal) в списке: название, значения списка, порядок, удаление. Тип не меняется.
-export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete, saveLabel = "Сохранить колонку", onConvert = null }) {
+export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete, saveLabel = "Сохранить колонку", onConvert = null, formulaColumns = [] }) {
     const [name, setName] = useState(column.name);
     const [options, setOptions] = useState(optionsText(column.options));
     const [formula, setFormula] = useState(column.formula ?? "");
@@ -138,13 +139,10 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
                 </div>
             )}
             {isFormula && (
-                <div className="tbl-formula-edit">
-                    <input
-                        className="form-input" aria-label={`Формула колонки «${column.name}»`} value={formula} maxLength={500} disabled={busy}
-                        onChange={e => setFormula(e.target.value)}
-                    />
-                    <div className="tbl-hint">{FORMULA_HINT}</div>
-                </div>
+                <FormulaInput
+                    value={formula} onChange={setFormula} disabled={busy} label={`Формула колонки «${column.name}»`}
+                    columns={formulaColumns.filter(c => c.id !== column.id)}
+                />
             )}
             {dirty && <div><button type="button" className="btn btn-primary btn-sm" disabled={busy || Boolean(checked.error)} onClick={save}>{saveLabel}</button></div>}
         </div>
@@ -303,7 +301,7 @@ function ColumnsTab({ table, busy, run, setError, token, onSaved }) {
         <div>
             {columns.length === 0 && <div className="tbl-hint">Колонок пока нет.</div>}
             {columns.map((c, i) => (
-                <ColumnRow key={c.id} column={c} first={i === 0} last={i === columns.length - 1} busy={busy} onSave={saveColumn} onMove={moveColumn} onDelete={removeColumn}
+                <ColumnRow key={c.id} formulaColumns={columns} column={c} first={i === 0} last={i === columns.length - 1} busy={busy} onSave={saveColumn} onMove={moveColumn} onDelete={removeColumn}
                     onConvert={async (column, body) => {
                         const report = await convertUserColumn(token, table.id, column.id, body);
                         if (report.applied) await onSaved();

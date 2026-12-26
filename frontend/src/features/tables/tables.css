@@ -238,6 +238,12 @@
 /* Формулы в настройках колонок */
 .tbl-formula-edit { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
 .tbl-formula-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.tbl-formula-help summary { cursor: pointer; }
+.tbl-help-rules { margin: 6px 0; padding-left: 18px; }
+.tbl-help-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.tbl-help-list li { display: flex; gap: 8px; align-items: flex-start; }
+.tbl-help-list .btn { flex: 0 0 84px; }
+.tbl-help-list code { overflow-wrap: anywhere; }
 
 /* Меню заголовка колонки и итог по колонке */
 .tbl-grid th.has-colmenu .tbl-th-btn { padding-right: 30px; }

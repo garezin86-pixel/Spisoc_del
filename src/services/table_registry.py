@@ -36,9 +36,9 @@ from src.models.user_custom_table import (
     UserCustomTableRowModel,
 )
 from src.services import table_tasks_source as tasks_source
-from src.services.column_types import ENGINE_TYPE, NUMERIC_TYPES, OPTION_TYPES, unpack_multi
+from src.services.column_types import ENGINE_TYPE, OPTION_TYPES, unpack_multi
+from src.services.table_formula import compile_formula
 from src.services.table_formula import display as formula_display
-from src.services.table_formula import to_sql
 
 # Типы значений, по которым группируют колонки своих полей и самостоятельных таблиц: у списка и флажка мало значений
 GROUPABLE_VALUE_TYPES = ("select", "boolean")
@@ -478,27 +478,32 @@ def user_table_source(
     row = UserCustomTableRowModel
     user_columns: list[ColumnDef] = []
     default_keys: list[str] = []
-    # Формула — SQL-выражение над числовыми колонками той же строки: не хранится, считается при каждом запросе,
+
+    # Формула — SQL-выражение над колонками той же строки: не хранится, считается при каждом запросе,
     # поэтому сортировка, фильтры, поиск, итоги и выгрузка работают как у обычных числовых колонок. Править её нельзя.
-    number_exprs = {
-        c.key: select(cell.value_number)
-        .where(cell.column_id == c.id, cell.row_id == row.id, cell.workspace_id == workspace_id)
-        .correlate_except(cell)
-        .scalar_subquery()
-        for c in columns
-        if c.data_type in NUMERIC_TYPES
-    }
+    def value_of(column: UserCustomTableColumnModel):
+        return (
+            select(getattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type]))
+            .where(cell.column_id == column.id, cell.row_id == row.id, cell.workspace_id == workspace_id)
+            .correlate_except(cell)
+            .scalar_subquery()
+        )
+
     for column in columns:
         if column.data_type == "formula":
+            kind, expr = (
+                compile_formula(column, columns, value_of) if column.formula else ("number", cast(null(), Numeric))
+            )
             user_columns.append(
                 ColumnDef(
                     key=column.key,
                     label=column.name,
-                    type="number",
-                    expr=to_sql(column.formula, number_exprs) if column.formula else cast(null(), Numeric),
+                    type=kind,
+                    expr=expr,
                     editable=False,
                     formula=formula_display(column.formula, columns) or "",
                     description=column.description,
+                    groupable=kind == "text",
                 )
             )
             default_keys.append(column.key)

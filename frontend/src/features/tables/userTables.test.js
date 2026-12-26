@@ -193,11 +193,11 @@ describe("колонка-формула", () => {
         expect(insertColumnRef("(", "Цена")).toBe("({Цена}");
         expect(insertColumnRef("{Цена}", "Скидка")).toBe("{Цена} {Скидка}");
     });
-    it("в подсказках только числовые колонки без скобок в названии", () => {
+    it("в подсказках колонки, которые можно использовать в формуле, без скобок в названии", () => {
         const names = referencableColumns([
             { name: "Цена", data_type: "number" }, { name: "Товар", data_type: "text" }, { name: "Итого", data_type: "formula" },
-            { name: "Вес {кг}", data_type: "number" },
+            { name: "Вес {кг}", data_type: "number" }, { name: "Метки", data_type: "multiselect" },
         ]).map(c => c.name);
-        expect(names).toEqual(["Цена"]);
+        expect(names).toEqual(["Цена", "Товар", "Итого"]);
     });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { COLUMN_TYPES, FORMULA_HINT, MAX_COLUMNS, VISIBILITY, insertColumnRef, newColumnDraft } from "./userTables";
+import { COLUMN_TYPES, MAX_COLUMNS, VISIBILITY, newColumnDraft } from "./userTables";
+import { FormulaInput } from "./FormulaInput";
 import { CURRENCIES, OPTION_TYPES } from "./columnKinds";
 
 // Общие кирпичики окон «своих таблиц» (этап 7.5): запуск действия с индикатором и ошибкой, редактор колонок,
@@ -60,25 +61,10 @@ export function ColumnsEditor({ drafts, onChange, types = COLUMN_TYPES, disabled
                         </select>
                     )}
                     {d.data_type === "formula" && (
-                        <div className="tbl-formula-edit">
-                            <input
-                                className="form-input" aria-label={`Формула колонки ${i + 1}`} placeholder="{Цена} * {Количество}" value={d.formula ?? ""}
-                                maxLength={500} disabled={disabled} onChange={e => update(i, { formula: e.target.value })}
-                            />
-                            {numericColumns.length > 0 && (
-                                <div className="tbl-formula-chips" aria-label="Вставить колонку в формулу">
-                                    {numericColumns.map(c => (
-                                        <button
-                                            key={c.id ?? c.name} type="button" className="btn btn-ghost btn-sm" disabled={disabled}
-                                            onClick={() => update(i, { formula: insertColumnRef(d.formula ?? "", c.name) })}
-                                        >
-                                            {c.name}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                            <div className="tbl-hint">{FORMULA_HINT}</div>
-                        </div>
+                        <FormulaInput
+                            value={d.formula} disabled={disabled} label={`Формула колонки ${i + 1}`} columns={numericColumns}
+                            onChange={formula => update(i, { formula })}
+                        />
                     )}
                 </div>
             ))}

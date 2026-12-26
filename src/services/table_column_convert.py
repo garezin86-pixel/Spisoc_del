@@ -28,7 +28,7 @@ from src.schemas.user_custom_table import (
 )
 from src.services.column_rules import normalize, plain_number, value_error
 from src.services.column_types import LENGTH_TYPES, NUMERIC_TYPES, OPTION_TYPES, unpack_multi
-from src.services.table_formula import formulas_using
+from src.services.table_formula import FormulaError, check_dependents, with_type
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.user_table_import_service import convert
 
@@ -66,10 +66,11 @@ class TableColumnConverter:
             raise HTTPException(422, "Тип связей и формул не меняется")
         if old_type == new_type:
             raise HTTPException(422, "У колонки уже этот тип")
-        used_by = formulas_using(column, await self.repo.list_columns(table.id))
-        if used_by and new_type not in NUMERIC_TYPES:
-            names = ", ".join(f"«{n}»" for n in used_by)
-            raise HTTPException(409, f"Колонка используется в формулах: {names}. Им нужно число")
+        siblings = await self.repo.list_columns(table.id)
+        try:  # формулы, которые ссылаются на колонку, должны остаться рабочими и того же типа
+            check_dependents(siblings, with_type(siblings, column.id, new_type))
+        except FormulaError as exc:
+            raise HTTPException(409, str(exc)) from None
 
         session = self.repo.session
         cell = UserCustomTableCellModel

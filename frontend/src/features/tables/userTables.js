@@ -1,6 +1,7 @@
 // Свои таблицы в интерфейсе (этап 7.5): колонки при создании, сопоставление колонок при импорте, участники,
 // права на кнопки. Без React и без браузера — покрыто тестами (userTables.test.js).
 
+import { ALL_FUNCTIONS } from "./formulaHelp";
 import { LENGTH_TYPES, NUMERIC_TYPES, OPTION_TYPES } from "./columnKinds";
 
 export const MAX_COLUMNS = 50; // как MAX_COLUMNS_PER_TABLE на сервере
@@ -101,13 +102,34 @@ export function columnsPayload(drafts) {
 }
 
 /** Подсказка по записи формулы: показывается под полем ввода. */
-export const FORMULA_HINT = "Названия колонок — в фигурных скобках, например {Цена} * {Количество}. Можно + − * /, скобки, ROUND({Сумма}; 2), ABS(…), MIN(…; …), MAX(…; …) "
-    + "и IF(условие; тогда; иначе), например IF({Количество} > 10; 0,9; 1). "
-    + "Пустая ячейка или деление на ноль дают пустой результат.";
+export const FORMULA_HINT = "Названия колонок — в фигурных скобках, текст — в кавычках: IF({Долг} > 0; \"должен\"; \"ок\"). "
+    + "Результат — число, текст или дата; {Срок} - TODAY() — это дни. Пустая ячейка или деление на ноль дают пустой результат (CONCAT пустое пропускает).";
+
+/** Что подсказать по концу формулы: внутри «{…» — колонки, внутри слова — функции; в кавычках — ничего. */
+export function formulaSuggestions(formula, columns) {
+    const text = String(formula ?? "");
+    if ((text.split('"').length - 1) % 2) return [];
+    const open = text.match(/\{([^{}]*)$/);
+    if (open) {
+        const typed = open[1].toLowerCase();
+        return referencableColumns(columns)
+            .filter(c => c.name.toLowerCase().includes(typed))
+            .map(c => ({ label: c.name, value: `${text.slice(0, open.index)}{${c.name}}` }));
+    }
+    const word = text.match(/(^|[^A-Za-zА-Яа-яЁё_}])([A-Za-zА-Яа-яЁё]+)$/);
+    if (!word) return [];
+    const typed = word[2].toUpperCase();
+    const head = text.slice(0, -typed.length);
+    // по-русски набирают — по-русски и подставляется
+    return ALL_FUNCTIONS.map(f => (/^[A-Z]/.test(typed) ? f.name : f.ru))
+        .filter(name => name.startsWith(typed))
+        .map(name => ({ label: name, value: `${head}${name}(` }));
+}
 
 /** Вставка по клику: название числовой колонки в скобках; пробел добавляется, кроме начала и места сразу после «(». */
 export const insertColumnRef = (formula, name) => `${formula}${formula && !/[\s(]$/.test(formula) ? " " : ""}{${name}}`;
-export const referencableColumns = columns => (columns ?? []).filter(c => c.data_type === "number" && !/[{}]/.test(c.name));
+const REFERENCABLE = ["number", "money", "percent", "text", "long_text", "email", "phone", "url", "select", "date", "datetime", "boolean", "formula"];
+export const referencableColumns = columns => (columns ?? []).filter(c => REFERENCABLE.includes(c.data_type) && c.name && !/[{}]/.test(c.name));
 
 /** Название таблицы: обрезаем пробелы, пустое и слишком длинное — ошибка. */
 export function validateTableName(name) {
