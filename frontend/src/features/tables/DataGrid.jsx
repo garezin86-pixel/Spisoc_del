@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CellEditor } from "./CellEditor";
+import { linkHref } from "./columnKinds";
 import { cellKey, editorKind, moveSelection, selectionAfterCommit } from "./cellEdit";
 import { toClipboardText } from "./clipboard";
 import { inRect, rangeToMatrix, rectCells, selectionRect } from "./paste";
@@ -202,7 +203,7 @@ export function DataGrid({
             onEdit(items[sel.r], column, "");
         } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && editable(column) && column.type !== "boolean") {
             e.preventDefault();
-            const typed = ["text", "number", "id"].includes(editorKind(column)) ? e.key : undefined;
+            const typed = ["text", "textarea", "number", "id"].includes(editorKind(column)) ? e.key : undefined;
             startEdit(sel.r, sel.c, typed);
         }
     };
@@ -374,6 +375,9 @@ export function DataGrid({
                                                 column={c} value={value} users={users} initialText={editing.initialText}
                                                 onCommit={commit} onCancel={cancel}
                                             />
+                                        ) : linkHref(value, c.format) ? (
+                                            // щелчок по ссылке открывает её; правка ячейки — двойным щелчком рядом или Enter
+                                            <a href={linkHref(value, c.format)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>{text}</a>
                                         ) : (text || <span className="tbl-empty">—</span>)}
                                     </td>
                                 );

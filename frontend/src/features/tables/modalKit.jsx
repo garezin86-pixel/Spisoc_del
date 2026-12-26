@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { COLUMN_TYPES, FORMULA_HINT, MAX_COLUMNS, VISIBILITY, insertColumnRef, newColumnDraft } from "./userTables";
+import { CURRENCIES, OPTION_TYPES } from "./columnKinds";
 
 // Общие кирпичики окон «своих таблиц» (этап 7.5): запуск действия с индикатором и ошибкой, редактор колонок,
 // выбор доступа.
@@ -47,11 +48,16 @@ export function ColumnsEditor({ drafts, onChange, types = COLUMN_TYPES, disabled
                     >
                         ✕
                     </button>
-                    {d.data_type === "select" && (
+                    {OPTION_TYPES.includes(d.data_type) && (
                         <textarea
                             className="form-input tbl-col-options" aria-label={`Значения списка ${i + 1}`} rows={3} disabled={disabled}
                             placeholder="Значения: по одному в строке" value={d.optionsText} onChange={e => update(i, { optionsText: e.target.value })}
                         />
+                    )}
+                    {d.data_type === "money" && (
+                        <select className="form-input tbl-group-op" aria-label={`Валюта колонки ${i + 1}`} value={d.currency || "UAH"} disabled={disabled} onChange={e => update(i, { currency: e.target.value })}>
+                            {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
+                        </select>
                     )}
                     {d.data_type === "formula" && (
                         <div className="tbl-formula-edit">

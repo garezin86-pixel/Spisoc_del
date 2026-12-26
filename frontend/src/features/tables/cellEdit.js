@@ -1,6 +1,8 @@
 // Правка ячеек: что можно править, разбор введённого значения, сохранение с версией строки, очередь по строке,
 // навигация клавишами. Без React и без браузера — покрыто тестами (cellEdit.test.js).
 
+import { stripUnits } from "./columnKinds";
+
 // Сервер может отдать время без пояса (это UTC): без «Z» браузер прочитал бы его как местное
 const toDate = value => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
 const pad = n => String(n).padStart(2, "0");
@@ -20,7 +22,8 @@ export function editorKind(column) {
         case "user": return "user";
         case "client":
         case "deal": return "id";
-        case "text": return "text";
+        case "text": return column.format === "long_text" ? "textarea" : "text";
+        case "multiselect": return "multiselect";
         case "datetime": return column.editable ? "datetime" : null;
         default: return null;
     }
@@ -39,7 +42,8 @@ export function isCellEditable(column, { canManage = false, canEditRows = true }
 
 /** Начальный текст в редакторе: числа с запятой, пусто — пустая строка. */
 export function cellDraft(value, column) {
-    if (value === null || value === undefined) return "";
+    if (value === null || value === undefined) return column.type === "multiselect" ? [] : "";
+    if (column.type === "multiselect") return Array.isArray(value) ? value : [];
     if (column.type === "number") return String(value).replace(".", ",");
     if (column.type === "datetime") return localInput(String(value));
     return String(value);
@@ -52,10 +56,18 @@ export function cellDraft(value, column) {
 export function parseCellInput(column, raw) {
     const kind = editorKind(column);
     if (kind === "boolean") return typeof raw === "boolean" ? { ok: true, value: raw } : { ok: false, error: "Нужно «Да» или «Нет»" };
+    if (kind === "multiselect") {
+        const parts = (Array.isArray(raw) ? raw : String(raw ?? "").split(/[,;]/)).map(v => String(v).trim()).filter(Boolean);
+        const options = column.options ?? [];
+        if (parts.some(v => !options.includes(v))) return { ok: false, error: "Выберите значения из списка" };
+        const chosen = options.filter(o => parts.includes(o));
+        return { ok: true, value: chosen.length ? chosen : null };
+    }
     const text = String(raw ?? "").trim();
     if (kind === "number") {
         if (!text) return { ok: true, value: null };
-        const number = Number(text.replace(/\s/g, "").replace(",", "."));
+        const plain = column.format ? stripUnits(text) : text;
+        const number = Number(plain.replace(/\s/g, "").replace(",", "."));
         return Number.isFinite(number) ? { ok: true, value: number } : { ok: false, error: "Нужно число" };
     }
     if (kind === "user" || kind === "id") {
@@ -78,17 +90,18 @@ export function parseCellInput(column, raw) {
         if (!text) return { ok: true, value: null };
         return column.options?.includes(text) ? { ok: true, value: text } : { ok: false, error: "Выберите значение из списка" };
     }
-    if (kind === "text") return { ok: true, value: text || null };
+    if (kind === "text" || kind === "textarea") return { ok: true, value: text || null };
     return { ok: false, error: "Эту колонку править нельзя" };
 }
 
 /** Значение не изменилось (пусто и null — одно и то же). */
 export function sameValue(a, b) {
-    const empty = v => v === null || v === undefined || v === "";
+    const empty = v => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
     if (empty(a) || empty(b)) return empty(a) && empty(b);
     if (typeof a === "string" && typeof b === "string" && ISO_TIME.test(a) && ISO_TIME.test(b)) {
         return toDate(a).getTime() === toDate(b).getTime();
     }
+    if (Array.isArray(a) && Array.isArray(b)) return JSON.stringify(a) === JSON.stringify(b);
     return a === b;
 }
 

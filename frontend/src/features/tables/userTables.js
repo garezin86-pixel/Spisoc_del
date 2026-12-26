@@ -1,6 +1,8 @@
 // Свои таблицы в интерфейсе (этап 7.5): колонки при создании, сопоставление колонок при импорте, участники,
 // права на кнопки. Без React и без браузера — покрыто тестами (userTables.test.js).
 
+import { LENGTH_TYPES, NUMERIC_TYPES, OPTION_TYPES } from "./columnKinds";
+
 export const MAX_COLUMNS = 50; // как MAX_COLUMNS_PER_TABLE на сервере
 export const MAX_MEMBERS = 100; // как MAX_TABLE_MEMBERS на сервере
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024; // как у импорта клиентов
@@ -22,6 +24,14 @@ export const COLUMN_TYPES = [
     { value: "client", label: "Клиент (связь)" },
     { value: "deal", label: "Сделка (связь)" },
     { value: "user", label: "Пользователь (связь)" },
+    { value: "long_text", label: "Длинный текст" },
+    { value: "money", label: "Деньги" },
+    { value: "percent", label: "Процент" },
+    { value: "datetime", label: "Дата и время" },
+    { value: "multiselect", label: "Множественный выбор" },
+    { value: "email", label: "Email" },
+    { value: "phone", label: "Телефон" },
+    { value: "url", label: "Ссылка" },
 ];
 
 /**
@@ -33,7 +43,7 @@ export const COLUMN_TYPES_WITH_FORMULA = [...COLUMN_TYPES, FORMULA_TYPE];
 export const MAX_FORMULA_LENGTH = 500; // как на сервере
 
 /** Типы, которые можно получить из файла (связи из файла не заполняются). */
-export const FILE_COLUMN_TYPES = COLUMN_TYPES.filter(t => !["client", "deal", "user"].includes(t.value));
+export const FILE_COLUMN_TYPES = COLUMN_TYPES.filter(t => ["text", "number", "date", "boolean", "select"].includes(t.value));
 
 export const typeLabel = value => COLUMN_TYPES_WITH_FORMULA.find(t => t.value === value)?.label ?? value;
 
@@ -69,7 +79,7 @@ export function validateColumns(drafts) {
         if (name.length > 100) return `Название колонки «${name.slice(0, 20)}…» длиннее 100 символов`;
         if (seen.has(name.toLowerCase())) return `Колонка «${name}» повторяется`;
         seen.add(name.toLowerCase());
-        if (draft.data_type === "select" && parseOptions(draft.optionsText).length === 0) return `У списка «${name}» нет значений`;
+        if (OPTION_TYPES.includes(draft.data_type) && parseOptions(draft.optionsText).length === 0) return `У списка «${name}» нет значений`;
         if (draft.data_type === "formula") {
             const formula = String(draft.formula ?? "").trim();
             if (!formula) return `У формулы «${name}» нет выражения`;
@@ -83,7 +93,8 @@ export function validateColumns(drafts) {
 export function columnsPayload(drafts) {
     return drafts.map(d => {
         const column = { name: d.name.trim(), data_type: d.data_type };
-        if (d.data_type === "select") column.options = parseOptions(d.optionsText);
+        if (OPTION_TYPES.includes(d.data_type)) column.options = parseOptions(d.optionsText);
+        if (d.data_type === "money") column.currency = d.currency || "UAH";
         if (d.data_type === "formula") column.formula = String(d.formula ?? "").trim();
         return column;
     });
@@ -225,7 +236,8 @@ export function moveColumnRequests(columns, columnId, delta) {
 }
 
 // ─── Проверка данных колонки: запрет повторов и диапазон ──────────────────────
-export const UNIQUE_TYPES = ["text", "number", "date", "select", "client", "deal", "user"];
+export const UNIQUE_TYPES = ["text", "number", "date", "select", "client", "deal", "user", "money", "percent", "datetime", "email", "phone", "url"];
+export const REQUIRED_TYPES = [...UNIQUE_TYPES, "long_text", "multiselect"];
 
 export const rulesDraft = column => ({
     unique: Boolean(column.is_unique),
@@ -238,7 +250,7 @@ export const rulesDraft = column => ({
     checkMode: column.check_mode ?? "block",
 });
 
-export const DEFAULT_TYPES = ["text", "number", "date", "select", "boolean"];
+export const DEFAULT_TYPES = ["text", "number", "date", "select", "boolean", "long_text", "money", "percent", "email", "phone", "url"];
 
 const toNumber = raw => {
     const text = String(raw).replace(/\s/g, "").replace(",", ".");
@@ -251,7 +263,7 @@ export function rulesPatch(column, draft) {
     const patch = {};
     const set = (field, value, current) => { if (value !== current) patch[field] = value; };
     set("is_unique", draft.unique, Boolean(column.is_unique));
-    if (column.data_type === "number") {
+    if (NUMERIC_TYPES.includes(column.data_type)) {
         const bounds = {};
         for (const [field, raw] of [["min_value", draft.min], ["max_value", draft.max]]) {
             const value = toNumber(raw);
@@ -268,12 +280,13 @@ export function rulesPatch(column, draft) {
     if (draft.checkMode !== undefined) set("check_mode", draft.checkMode, column.check_mode ?? "block");
     if (draft.defaultValue !== undefined) {
         let value = String(draft.defaultValue).trim();
-        if (column.data_type === "number") value = value.replace(/\s/g, "").replace(",", ".");
+        if (NUMERIC_TYPES.includes(column.data_type)) value = value.replace(/\s/g, "").replace(",", ".");
         set("default_value", value || null, column.default_value ?? null);
     }
-    if (column.data_type === "text" && draft.maxLength !== undefined) {
+    if (LENGTH_TYPES.includes(column.data_type) && draft.maxLength !== undefined) {
         const value = toNumber(draft.maxLength);
-        if (value !== null && !(Number.isInteger(value) && value >= 1 && value <= 2000)) return { error: "Длина — целое от 1 до 2000" };
+        const limit = column.data_type === "long_text" ? 10000 : 2000;
+        if (value !== null && !(Number.isInteger(value) && value >= 1 && value <= limit)) return { error: `Длина — целое от 1 до ${limit}` };
         set("max_length", value, column.max_length ?? null);
     }
     return { patch };
@@ -292,9 +305,16 @@ export const fieldsForCopy = columns => columns.filter(c => isFilledByUser(c) &&
 export function rowValues(fields, draft) {
     const values = {};
     for (const column of fields) {
+        if (column.data_type === "multiselect") {
+            const chosen = draft[column.key] ?? [];
+            if (!chosen.length) return { error: `Заполните «${column.name}»` };
+            values[column.key] = chosen;
+            continue;
+        }
         let value = String(draft[column.key] ?? "").trim();
         if (!value) return { error: `Заполните «${column.name}»` };
-        if (column.data_type === "number") value = value.replace(/\s/g, "").replace(",", ".");
+        if (NUMERIC_TYPES.includes(column.data_type)) value = value.replace(/\s/g, "").replace(",", ".");
+        if (column.data_type === "datetime") value = new Date(value).toISOString();
         values[column.key] = value;
     }
     return { values };

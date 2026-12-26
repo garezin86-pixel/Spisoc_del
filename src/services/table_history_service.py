@@ -35,6 +35,7 @@ from src.models.user_custom_table import (
 )
 from src.schemas.tables import CellHistory, CellHistoryItem
 from src.services import table_tasks_source
+from src.services.column_types import NUMERIC_TYPES, unpack_multi
 from src.services.table_query_service import TableQueryService
 from src.services.table_registry import parse_user_table_source_key
 from src.services.user_custom_table_row_service import UserCustomTableRowService
@@ -53,7 +54,9 @@ def _typed(column_type: str, value: Any) -> Any:
     """Значение из JSON аудита в виде, как его отдаёт API таблиц: числа — числами (Decimal в аудите — строка)."""
     if value is None:
         return None
-    if column_type == "number" and not isinstance(value, bool):
+    if column_type == "multiselect":
+        return ", ".join(unpack_multi(value))
+    if column_type in NUMERIC_TYPES and not isinstance(value, bool):
         try:
             number = Decimal(str(value))
         except InvalidOperation:

@@ -48,6 +48,7 @@ from src.schemas.user_custom_table import (
     check_column_rules,
 )
 from src.services.column_rules import default_of, normalize, plain_number, value_error
+from src.services.column_types import NUMERIC_TYPES, OPTION_TYPES
 from src.services.table_formula import FormulaError, formulas_using
 from src.services.table_formula import canonicalize as canonicalize_formula
 from src.services.table_formula import display as formula_display
@@ -204,6 +205,7 @@ class UserCustomTableService:
                 name=c.name,
                 data_type=c.data_type,
                 options=c.options,
+                currency=c.currency,
                 position=i,
                 is_unique=c.is_unique,
                 min_value=c.min_value,
@@ -297,7 +299,7 @@ class UserCustomTableService:
             if check_values:
                 bad = [v for v in values if value_error(after, v)]
                 if bad:
-                    shown = plain_number(bad[0]) if column.data_type == "number" else str(bad[0])[:60]
+                    shown = plain_number(bad[0]) if column.data_type in NUMERIC_TYPES else str(bad[0])[:60]
                     raise HTTPException(
                         409,
                         f"Правило нарушают уже {len(bad)} значений, например {shown}. Исправьте их или выберите "
@@ -345,6 +347,7 @@ class UserCustomTableService:
             name=data.name,
             data_type=data.data_type,
             options=data.options,
+            currency=data.currency,
             formula=formula,
             is_unique=data.is_unique,
             min_value=data.min_value,
@@ -373,8 +376,10 @@ class UserCustomTableService:
         table = await self._managed_table_or_error(table_id, user)
         column = await self._column_or_404(table.id, column_id)
         changes = data.model_dump(exclude_unset=True)
-        if "options" in changes and column.data_type != "select":
-            raise HTTPException(422, "Значения списка есть только у колонки типа select")
+        if "options" in changes and column.data_type not in OPTION_TYPES:
+            raise HTTPException(422, "Значения списка есть только у колонки типа select или multiselect")
+        if "currency" in changes and column.data_type != "money":
+            raise HTTPException(422, "Валюта есть только у денежной колонки")
         if "formula" in changes and column.data_type != "formula":
             raise HTTPException(422, "Формула есть только у колонки типа formula")
         if "name" in changes:

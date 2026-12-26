@@ -35,7 +35,7 @@ const opsKey = type => (OPS_BY_TYPE[type] ? type : "link");
 export const opsFor = type => OPS_BY_TYPE[opsKey(type)];
 export const findOp = (type, op) => opsFor(type).find(o => o.key === op) ?? null;
 
-const isBlank = v => v === null || v === undefined || v === "";
+const isBlank = v => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
 
 /** Номер дня по календарю (для сравнения дат без часов). `date` — ГГГГ-ММ-ДД, `datetime` — момент в местном времени. */
 export function dayNumber(value) {

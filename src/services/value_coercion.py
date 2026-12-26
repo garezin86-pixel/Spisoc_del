@@ -14,11 +14,20 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from src.services.column_types import (
+    MAX_LONG_TEXT_LENGTH,
+    MAX_TEXT_LENGTH,
+    check_datetime,
+    check_email,
+    check_multi,
+    check_phone,
+    check_url,
+)
+
 # Типы-связи (колонки самостоятельных таблиц): значение — id записи CRM или пользователя
 LINK_KINDS = ("client", "deal", "user")
 MAX_REF_ID = 2**31 - 1  # Integer в PostgreSQL
 
-MAX_TEXT_LENGTH = 2000
 MAX_NUMBER = Decimal(10) ** 14  # Numeric(18, 4): 14 цифр до запятой
 
 
@@ -45,7 +54,9 @@ def coerce_value(label: str, kind: str, options: Sequence[str] | None, raw: Any,
         return raw
     if isinstance(raw, bool):  # True/False не годятся ни для чего, кроме флажка
         raise HTTPException(422, f"{where}: неверный тип значения")
-    if kind == "number":
+    if kind == "multiselect":
+        return check_multi(raw, options, where)
+    if kind in ("number", "money", "percent"):
         try:
             number = Decimal(str(raw).strip())
         except (InvalidOperation, ValueError):
@@ -73,6 +84,15 @@ def coerce_value(label: str, kind: str, options: Sequence[str] | None, raw: Any,
         if text not in (options or []):
             raise HTTPException(422, f"{where}: значение «{text}» нет в списке")
         return text
-    if len(text) > MAX_TEXT_LENGTH:  # text
-        raise HTTPException(422, f"{where}: не длиннее {MAX_TEXT_LENGTH} символов")
+    if kind == "email":
+        return check_email(text, where)
+    if kind == "phone":
+        return check_phone(text, where)
+    if kind == "url":
+        return check_url(text, where)
+    if kind == "datetime":
+        return check_datetime(text, where)
+    limit = MAX_LONG_TEXT_LENGTH if kind == "long_text" else MAX_TEXT_LENGTH
+    if len(text) > limit:  # text, long_text
+        raise HTTPException(422, f"{where}: не длиннее {limit} символов")
     return text

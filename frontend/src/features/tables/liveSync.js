@@ -101,7 +101,9 @@ export function pruneToMeta(meta, { keys, filters, sort }, fallbackKeys) {
     const known = new Set(meta.columns.map(c => c.key));
     let nextKeys = keys.filter(k => known.has(k));
     if (!nextKeys.length) nextKeys = fallbackKeys;
-    const nextFilters = pruneFilters(filters, known);
+    // после смены типа колонки старая операция может быть неприменима: такое условие тоже убирается
+    const ops = new Map(meta.columns.map(c => [c.key, c.ops]));
+    const nextFilters = pruneFilters(filters, known, f => !ops.get(f.field)?.length || ops.get(f.field).includes(f.op));
     const nextSort = sort.filter(s => known.has(s.field));
     return {
         keys: nextKeys,

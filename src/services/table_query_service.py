@@ -148,6 +148,8 @@ class TableQueryService:
                     formula=c.formula,
                     description=c.description,
                     required=c.required,
+                    format=c.format,
+                    currency=c.currency,
                 )
                 for c in columns.values()
             ],
@@ -227,6 +229,11 @@ class TableQueryService:
                 raise _bad(f"Для «{flt.op}» по колонке «{col.key}» нужен непустой список")
             if len(flt.value) > MAX_IN_VALUES:
                 raise _bad(f"В списке «{flt.op}» не больше {MAX_IN_VALUES} значений")
+            if col.type == "multiselect":  # «содержит любое из» / «не содержит ни одного»
+                if any(v not in (col.options or ()) for v in flt.value):
+                    raise _bad(f"Колонка «{col.key}»: значения нет в списке")
+                found = or_(*[expr.contains(f"\n{v}\n", autoescape=True) for v in flt.value])
+                return found if flt.op == "in" else (~found) | expr.is_(None)
             values = [self._coerce_scalar(col, v) for v in flt.value]
             if flt.op == "in":
                 return expr.in_(values)
@@ -497,7 +504,7 @@ class TableQueryService:
             {
                 "_id": row["_id"],
                 "_version": _json_value(row["_version"]),
-                **{c.key: _json_value(row[c.key]) for c in selected},
+                **{c.key: c.decode(row[c.key]) if c.decode else _json_value(row[c.key]) for c in selected},
             }
             for row in rows
         ]

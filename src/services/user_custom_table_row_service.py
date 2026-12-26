@@ -39,6 +39,7 @@ from src.schemas.user_custom_table import (
     UserTableRowUpdate,
 )
 from src.services.column_rules import default_of, normalize, value_error
+from src.services.column_types import unpack_multi
 from src.services.row_version import require_current_version
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.value_coercion import coerce_value
@@ -134,6 +135,8 @@ class UserCustomTableRowService:
         repeated = sorted((ids for ids in groups.values() if len(ids) > 1), key=lambda ids: (-len(ids), ids[0]))
 
         def shown(value: Any) -> Any:
+            if isinstance(value, str) and value.startswith("\n"):
+                return ", ".join(unpack_multi(value))
             if isinstance(value, Decimal):
                 return float(value)
             return value.isoformat() if isinstance(value, date) else value
@@ -272,6 +275,8 @@ class UserCustomTableRowService:
                 value = format(value, "f")
             elif isinstance(value, date):
                 value = value.isoformat()
+            if column.data_type == "multiselect" and value is not None:
+                value = unpack_multi(value)
             values[key] = value
         self.warnings.extend(skipped)
         return await self.create_row(table_id, UserTableRowCreate(values={**values, **data.values}), user)
@@ -293,6 +298,8 @@ class UserCustomTableRowService:
             attr = CELL_VALUE_COLUMN_BY_TYPE[column.data_type]
             cell = cells.get(column.id)
             current = getattr(cell, attr) if cell is not None else None
+            if isinstance(current, datetime) and current.tzinfo is None:
+                current = current.replace(tzinfo=timezone.utc)  # SQLite отдаёт время без пояса
             if current == value:
                 continue  # значение не изменилось — ничего не пишем (и связь не перепроверяем)
             if value is None and column.is_required:

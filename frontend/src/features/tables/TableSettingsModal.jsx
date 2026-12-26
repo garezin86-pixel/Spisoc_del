@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { ColumnsEditor, VisibilitySelect, useRun } from "./modalKit";
-import {
+import { convertUserColumn,
     addUserColumn, deleteUserColumn, deleteUserTable, getMembers, getUserTable, setMembers as saveMembers, updateUserColumn,
     updateUserTable,
 } from "./tablesApi";
 import {
     COLUMN_TYPES_WITH_FORMULA, FORMULA_HINT, MAX_MEMBERS, addableUsers, columnsPayload, membersPayload, moveColumnRequests,
-    DEFAULT_TYPES, UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
+    DEFAULT_TYPES, REQUIRED_TYPES, UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
     validateTableName,
 } from "./userTables";
+import { CURRENCIES, LENGTH_TYPES, NUMERIC_TYPES, OPTION_TYPES } from "./columnKinds";
+import { ConvertType } from "./ConvertType";
 
 const TABS = [["general", "Общее"], ["columns", "Колонки"], ["members", "Участники"]];
 
 // Одна колонка (или своё поле, см. CustomFieldsModal) в списке: название, значения списка, порядок, удаление. Тип не меняется.
-export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete, saveLabel = "Сохранить колонку" }) {
+export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete, saveLabel = "Сохранить колонку", onConvert = null }) {
     const [name, setName] = useState(column.name);
     const [options, setOptions] = useState(optionsText(column.options));
     const [formula, setFormula] = useState(column.formula ?? "");
@@ -26,11 +28,12 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
     ]);
     // у своих полей CRM (CustomFieldsModal) этих настроек нет: признак — поле is_unique в ответе сервера
     const hasRules = column.is_unique !== undefined;
-    const canCheck = UNIQUE_TYPES.includes(column.data_type);
+    const canCheck = REQUIRED_TYPES.includes(column.data_type);
+    const canUnique = UNIQUE_TYPES.includes(column.data_type);
     const setRule = (key, value) => setRules(r => ({ ...r, [key]: value }));
     const checked = hasRules ? rulesPatch(column, rules) : { patch: {} };
 
-    const isSelect = column.data_type === "select";
+    const isSelect = OPTION_TYPES.includes(column.data_type);
     const isFormula = column.data_type === "formula";
     const parsed = parseOptions(options);
     const formulaChanged = isFormula && formula.trim() !== (column.formula ?? "");
@@ -56,6 +59,15 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
                 </span>
                 <button type="button" className="btn btn-ghost btn-sm" aria-label={`Удалить колонку «${column.name}»`} disabled={busy} onClick={() => onDelete(column)}>🗑</button>
             </div>
+            {column.data_type === "money" && (
+                <label className="tbl-hint">
+                    Валюта{" "}
+                    <select className="form-input tbl-group-op" value={column.currency ?? "UAH"} disabled={busy} onChange={e => onSave(column, { currency: e.target.value })}>
+                        {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                </label>
+            )}
+            {onConvert && <ConvertType column={column} busy={busy} onConvert={onConvert} />}
             {isSelect && (
                 <textarea
                     className="form-input tbl-col-options" aria-label={`Значения списка «${column.name}»`} rows={3} disabled={busy}
@@ -74,20 +86,22 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
                                 <input type="checkbox" checked={rules.required} disabled={busy} onChange={e => setRule("required", e.target.checked)} />
                                 {" "}Обязательная
                             </label>
+                            {canUnique && (
                             <label className="tbl-hint">
                                 <input type="checkbox" checked={rules.unique} disabled={busy} onChange={e => setRule("unique", e.target.checked)} />
                                 {" "}Запретить повторы
                             </label>
+                            )}
                         </>
                     )}
-                    {column.data_type === "number" && [["min", "от"], ["max", "до"]].map(([key, label]) => (
+                    {NUMERIC_TYPES.includes(column.data_type) && [["min", "от"], ["max", "до"]].map(([key, label]) => (
                         <input
                             key={key} className="form-input" inputMode="decimal" placeholder={label} value={rules[key]} disabled={busy}
                             aria-label={`Допустимое значение ${label} в колонке «${column.name}»`} style={{ maxWidth: 110 }}
                             onChange={e => setRule(key, e.target.value)}
                         />
                     ))}
-                    {column.data_type === "text" && (
+                    {LENGTH_TYPES.includes(column.data_type) && (
                         <input
                             className="form-input" inputMode="numeric" placeholder="макс. длина" value={rules.maxLength} disabled={busy}
                             aria-label={`Максимальная длина в колонке «${column.name}»`} style={{ maxWidth: 130 }}
@@ -289,7 +303,13 @@ function ColumnsTab({ table, busy, run, setError, token, onSaved }) {
         <div>
             {columns.length === 0 && <div className="tbl-hint">Колонок пока нет.</div>}
             {columns.map((c, i) => (
-                <ColumnRow key={c.id} column={c} first={i === 0} last={i === columns.length - 1} busy={busy} onSave={saveColumn} onMove={moveColumn} onDelete={removeColumn} />
+                <ColumnRow key={c.id} column={c} first={i === 0} last={i === columns.length - 1} busy={busy} onSave={saveColumn} onMove={moveColumn} onDelete={removeColumn}
+                    onConvert={async (column, body) => {
+                        const report = await convertUserColumn(token, table.id, column.id, body);
+                        if (report.applied) await onSaved();
+                        return report;
+                    }}
+                />
             ))}
             <div className="form-label" style={{ marginTop: 14 }}>Добавить колонки</div>
             <ColumnsEditor

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -55,8 +55,10 @@ from src.services import user_custom_table_row_service as row_limits
 from src.services import user_custom_table_service as table_limits
 from src.services.client_import_service import ClientImportError, _cell_text, _parse_date, read_table
 from src.services.column_rules import default_of, normalize, value_error
+from src.services.column_types import pack_multi, unpack_multi
+from src.services.table_filters import LOCAL_TZ
 from src.services.user_custom_table_service import UserCustomTableService
-from src.services.value_coercion import MAX_NUMBER, MAX_TEXT_LENGTH
+from src.services.value_coercion import MAX_NUMBER, MAX_TEXT_LENGTH, coerce_value
 
 logger = structlog.get_logger()
 
@@ -152,10 +154,64 @@ def parse_text(raw: Any) -> tuple[str | None, str | None]:
     return text, None
 
 
+_UNITS = re.compile(r"(грн\.?|uah|usd|eur|₴|\$|€|%)", re.IGNORECASE)
+
+
+def parse_multi(raw: Any, options: list[str]) -> tuple[str | None, str | None]:
+    """Значения через запятую или точку с запятой; чего нет в списке — пропускается с предупреждением."""
+    if _is_empty(raw):
+        return None, None
+    by_case = {option.casefold(): option for option in options}
+    parts = [p.strip() for p in re.split(r"[,;\n]", _cell_text(raw)) if p.strip()]
+    found = {by_case[p.casefold()] for p in parts if p.casefold() in by_case}
+    unknown = [p for p in parts if p.casefold() not in by_case]
+    warning = f"значения «{unknown[0]}» нет в списке, пропущено" if unknown else None
+    return pack_multi([o for o in options if o in found]), warning
+
+
+def parse_datetime(raw: Any) -> tuple[datetime | None, str | None]:
+    """ISO, «ДД.ММ.ГГГГ ЧЧ:ММ» или дата без времени. Время без пояса — местное (Киев)."""
+    if _is_empty(raw):
+        return None, None
+    moment: datetime | None = raw if isinstance(raw, datetime) else None
+    if moment is None:
+        text = _cell_text(raw).replace("Z", "+00:00")
+        for reader in (datetime.fromisoformat, lambda s: datetime.strptime(s, "%d.%m.%Y %H:%M")):
+            try:
+                moment = reader(text)
+                break
+            except ValueError:
+                continue
+    if moment is None:
+        return None, f"дата и время «{_cell_text(raw)}» не распознаны, оставлено пустым"
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=LOCAL_TZ)
+    return moment.astimezone(timezone.utc), None
+
+
+def parse_checked(data_type: str, raw: Any) -> tuple[str | None, str | None]:
+    if _is_empty(raw):
+        return None, None
+    try:
+        return coerce_value("", data_type, None, _cell_text(raw)), None
+    except HTTPException as exc:
+        reason = str(exc.detail).split(": ", 1)[-1]
+        return None, f"«{_cell_text(raw)[:60]}»: {reason}, оставлено пустым"
+
+
 def convert(data_type: str, options: list[str] | None, raw: Any) -> tuple[Any, str | None]:
     """Значение ячейки файла → значение для колонки данного типа и предупреждение (если было)."""
     if data_type == "number":
         return parse_number(raw)
+    if data_type in ("money", "percent"):
+        text = raw if not isinstance(raw, str) else _UNITS.sub("", raw)
+        return parse_number(text)
+    if data_type == "multiselect":
+        return parse_multi(raw, options or [])
+    if data_type == "datetime":
+        return parse_datetime(raw)
+    if data_type in ("email", "phone", "url", "long_text"):
+        return parse_checked(data_type, raw)
     if data_type == "boolean":
         return parse_bool(raw)
     if data_type == "date":
@@ -240,6 +296,12 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     return value
+
+
+def _preview_value(data_type: str, value: Any) -> Any:
+    if data_type == "multiselect" and value is not None:
+        return ", ".join(unpack_multi(value))
+    return _json_value(value)
 
 
 @dataclass
@@ -344,7 +406,10 @@ class UserTableImportService:
     @staticmethod
     def _preview(valid: list[tuple[int, list[Any]]], targets: list[_Target]) -> list[ImportPreviewRow]:
         return [
-            ImportPreviewRow(row=number, values={t.name: _json_value(v) for t, v in zip(targets, values, strict=True)})
+            ImportPreviewRow(
+                row=number,
+                values={t.name: _preview_value(t.data_type, v) for t, v in zip(targets, values, strict=True)},
+            )
             for number, values in valid[:PREVIEW_ROWS]
         ]
 

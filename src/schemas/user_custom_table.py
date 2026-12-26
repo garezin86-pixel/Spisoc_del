@@ -5,19 +5,49 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.schemas.custom_field import _name, _options
+from src.services.column_types import (
+    LENGTH_TYPES,
+    MAX_LONG_TEXT_LENGTH,
+    MAX_TEXT_LENGTH,
+    NUMERIC_TYPES,
+    OPTION_TYPES,
+    TEXT_TYPES,
+)
 
 UserTableVisibilityName = Literal["private", "shared", "restricted"]
-UserTableColumnTypeName = Literal["text", "number", "date", "boolean", "select", "client", "deal", "user", "formula"]
+UserTableColumnTypeName = Literal[
+    "text",
+    "number",
+    "date",
+    "boolean",
+    "select",
+    "client",
+    "deal",
+    "user",
+    "formula",
+    "long_text",
+    "money",
+    "percent",
+    "datetime",
+    "multiselect",
+    "email",
+    "phone",
+    "url",
+]
 
 MAX_COLUMNS_PER_TABLE = 50
 
 # Типы, для которых имеет смысл запрет повторов (у флажка два значения, у формулы своих значений нет)
-UNIQUE_COLUMN_TYPES = ("text", "number", "date", "select", "client", "deal", "user")
+UNIQUE_COLUMN_TYPES = (
+    "text", "number", "date", "select", "client", "deal", "user",
+    "money", "percent", "datetime", "email", "phone", "url",
+)  # fmt: skip
 _LIMIT = 10**14 - 1
+Currency = Literal["UAH", "USD", "EUR"]
 
 
-REQUIRED_COLUMN_TYPES = UNIQUE_COLUMN_TYPES  # у флажка пустое = «нет», формулу не вводят
-DEFAULT_COLUMN_TYPES = ("text", "number", "date", "select", "boolean")
+REQUIRED_COLUMN_TYPES = (*UNIQUE_COLUMN_TYPES, "long_text", "multiselect")  # у флажка пустое = «нет», формулу не вводят
+DEFAULT_COLUMN_TYPES = ("select", "boolean", "date", *NUMERIC_TYPES, *TEXT_TYPES)
 
 
 def check_column_rules(
@@ -32,7 +62,7 @@ def check_column_rules(
     """Сочетаются ли настройки проверки с типом колонки. ValueError с понятным текстом."""
     if is_unique and data_type not in UNIQUE_COLUMN_TYPES:
         raise ValueError("Запрет повторов недоступен для флажка и формулы")
-    if (min_value is not None or max_value is not None) and data_type != "number":
+    if (min_value is not None or max_value is not None) and data_type not in NUMERIC_TYPES:
         raise ValueError("Диапазон задаётся только для числовой колонки")
     if min_value is not None and max_value is not None and min_value > max_value:
         raise ValueError("Минимум больше максимума")
@@ -42,8 +72,12 @@ def check_column_rules(
         raise ValueError("Значение по умолчанию недоступно для связей и формул")
     if default_value is not None and is_unique:
         raise ValueError("У колонки с запретом повторов не может быть значения по умолчанию")
-    if max_length is not None and data_type != "text":
-        raise ValueError("Длина задаётся только для текстовой колонки")
+    if max_length is not None:
+        if data_type not in LENGTH_TYPES:
+            raise ValueError("Длина задаётся только для текстовой колонки")
+        limit = MAX_LONG_TEXT_LENGTH if data_type == "long_text" else MAX_TEXT_LENGTH
+        if max_length > limit:
+            raise ValueError(f"Длина не больше {limit}")
 
 
 class UserTableColumnCreate(BaseModel):
@@ -69,7 +103,8 @@ class UserTableColumnCreate(BaseModel):
         None, max_length=2000, description="Строкой: число, дата ГГГГ-ММ-ДД, значение списка, true/false"
     )
     description: Optional[str] = Field(None, max_length=500)
-    max_length: Optional[int] = Field(None, ge=1, le=2000, description="Только для text")
+    max_length: Optional[int] = Field(None, ge=1, le=10000, description="Только для text и long_text")
+    currency: Optional[Currency] = Field(None, description="Только для money; по умолчанию UAH")
     check_mode: Literal["block", "warn"] = "block"
 
     @field_validator("default_value", "description")
@@ -93,10 +128,14 @@ class UserTableColumnCreate(BaseModel):
             self.default_value,
             self.max_length,
         )
-        if self.data_type == "select":
+        if self.data_type in OPTION_TYPES:
             self.options = _options(self.options or [])
         elif self.options is not None:
-            raise ValueError("Значения списка задаются только для типа select")
+            raise ValueError("Значения списка задаются только для типов select и multiselect")
+        if self.data_type == "money":
+            self.currency = self.currency or "UAH"
+        elif self.currency is not None:
+            raise ValueError("Валюта задаётся только для денежной колонки")
         if self.data_type == "formula":
             text = (self.formula or "").strip()
             if not text:
@@ -121,7 +160,8 @@ class UserTableColumnUpdate(BaseModel):
     is_required: Optional[bool] = None
     default_value: Optional[str] = Field(default=None, max_length=2000)  # null или "" убирает
     description: Optional[str] = Field(default=None, max_length=500)
-    max_length: Optional[int] = Field(default=None, ge=1, le=2000)
+    max_length: Optional[int] = Field(default=None, ge=1, le=10000)
+    currency: Optional[Currency] = None
     check_mode: Optional[Literal["block", "warn"]] = None
 
     @field_validator("default_value", "description")
@@ -129,7 +169,7 @@ class UserTableColumnUpdate(BaseModel):
     def _blank(cls, v):
         return (v or "").strip() or None
 
-    @field_validator("is_unique", "is_required", "check_mode")
+    @field_validator("is_unique", "is_required", "check_mode", "currency")
     @classmethod
     def _u(cls, v):
         if v is None:
@@ -181,6 +221,7 @@ class UserTableColumnSchema(BaseModel):
     is_required: bool = False
     default_value: Optional[str] = None
     description: Optional[str] = None
+    currency: Optional[str] = None
     max_length: Optional[int] = None
     check_mode: str = "block"
 
@@ -343,6 +384,31 @@ class UserTableMemberSchema(BaseModel):
     user_id: int
     username: Optional[str] = None
     can_edit: bool = True
+
+
+class ColumnConvert(BaseModel):
+    """Смена типа колонки. Сначала `dry_run: true` — отчёт без изменений."""
+
+    data_type: str = Field(..., max_length=16)
+    options: Optional[list[str]] = None
+    currency: Optional[Currency] = None
+    dry_run: bool = True
+    confirm_loss: bool = Field(False, description="Согласие очистить значения, которые не преобразуются")
+
+
+class ColumnConvertExample(BaseModel):
+    row_id: int
+    value: str
+
+
+class ColumnConvertReport(BaseModel):
+    total: int = Field(..., description="Заполненных значений")
+    converted: int
+    failed: int
+    examples: list[ColumnConvertExample]
+    resets: list[str] = Field(default_factory=list, description="Настройки колонки, которые будут сняты")
+    options: Optional[list[str]] = None
+    applied: bool = False
 
 
 class DuplicateGroup(BaseModel):

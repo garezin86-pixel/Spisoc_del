@@ -105,7 +105,7 @@ export function FilterBar({ columns, filters, onChange, onClear, focusRequest = 
         reset();
     };
 
-    const isMulti = isListOp(currentOp) && column.type === "select";
+    const isMulti = isListOp(currentOp) && (column.type === "select" || column.type === "multiselect");
     const selected = Array.isArray(raw) ? raw : [];
 
     let input = null;
@@ -125,7 +125,7 @@ export function FilterBar({ columns, filters, onChange, onClear, focusRequest = 
                     <option value="false">Нет</option>
                 </select>
             );
-        } else if (column.type === "select" && isMulti) {
+        } else if (isMulti) {
             input = (
                 <span className="tbl-multi" role="group" aria-label="Значения">
                     {(column.options ?? []).map(o => (

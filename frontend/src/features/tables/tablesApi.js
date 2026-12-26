@@ -258,3 +258,8 @@ export function getGroupRows(token, source, { groupBy, path, columns, filters, s
 export function setDefaultView(token, source, key) {
     return apiRequest({ path: "/table-views/default", method: "PUT", token, body: { source, key } });
 }
+
+/** Смена типа колонки: при dry_run только отчёт. */
+export function convertUserColumn(token, tableId, columnId, body) {
+    return apiRequest({ path: `/user-custom-tables/${tableId}/columns/${columnId}/convert`, method: "POST", token, body });
+}

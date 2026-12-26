@@ -99,8 +99,15 @@ export function formatCell(value, column, { timeZone } = {}) {
             if (Number.isNaN(d.getTime())) return String(value);
             return d.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short", timeZone });
         }
+        case "multiselect":
+            return Array.isArray(value) ? value.join(", ") : String(value);
         case "number":
             if (typeof value !== "number") return String(value);
+            if (column.format === "money") {
+                const amount = value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+                return column.currency ? `${amount} ${column.currency}` : amount;
+            }
+            if (column.format === "percent") return `${value.toLocaleString("ru-RU", { maximumFractionDigits: 4 })} %`;
             if (isIdColumn(column)) return String(value); // номера и id — без разделителей разрядов
             return value.toLocaleString("ru-RU", { maximumFractionDigits: 4 });
         default:
@@ -132,12 +139,14 @@ const DATE_OP_LABELS = { eq: "в день", gt: "позже", gte: "с", lt: "р
 
 export function opLabel(op, type) {
     if ((type === "date" || type === "datetime") && DATE_OP_LABELS[op]) return DATE_OP_LABELS[op];
+    if (type === "multiselect" && MULTI_LABELS[op]) return MULTI_LABELS[op];
     return OP_LABELS[op] ?? op;
 }
 
 const NO_VALUE_OPS = ["is_null", "not_null", "today", "this_week", "this_month"];
 export const opNeedsValue = op => !NO_VALUE_OPS.includes(op);
 export const isListOp = op => op === "in" || op === "not_in";
+const MULTI_LABELS = { in: "содержит любое из", not_in: "не содержит" };
 
 /** Колонки, по которым можно фильтровать. */
 export function filterableColumns(columns) {

@@ -6,6 +6,7 @@
 from decimal import Decimal
 from typing import Any
 
+from src.services.column_types import LENGTH_TYPES, NUMERIC_TYPES
 from src.services.value_coercion import coerce_value
 
 
@@ -37,9 +38,9 @@ def value_error(column: Any, value: Any) -> str | None:
     """Нарушение диапазона (number) или длины (text) для значения колонки, иначе None."""
     if value is None:
         return None
-    if column.data_type == "number":
+    if column.data_type in NUMERIC_TYPES:
         return range_error(column.min_value, column.max_value, value)
-    if column.data_type == "text" and column.max_length is not None and len(value) > column.max_length:
+    if column.data_type in LENGTH_TYPES and column.max_length is not None and len(value) > column.max_length:
         return f"длиннее {column.max_length} символов"
     return None
 

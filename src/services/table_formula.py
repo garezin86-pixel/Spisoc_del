@@ -30,6 +30,8 @@ from sqlalchemy import Numeric, case, cast, func, literal, null, or_
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
+from src.services.column_types import NUMERIC_TYPES
+
 MAX_FORMULA_LENGTH = 500
 MAX_NODES = 120
 MAX_REFS = 12
@@ -278,7 +280,7 @@ def canonicalize(text: str, columns: Sequence[Any], own_id: int | None = None) -
             raise FormulaError(
                 f"Колонка «{column.name}» сама вычисляется по формуле; ссылаться можно только на числовые колонки"
             )
-        if column.data_type != "number":
+        if column.data_type not in NUMERIC_TYPES:
             raise FormulaError(
                 f"Колонка «{column.name}» не числовая, в формуле можно использовать только колонки типа «число»"
             )
@@ -396,4 +398,4 @@ def to_sql(canonical: str, expr_by_key: Mapping[str, Any]) -> Any:
 
 def compile_for(canonical: str, columns: Sequence[Any], expr_for: Callable[[Any], Any]) -> Any:
     """Удобная обёртка: выражение формулы по колонкам таблицы (`expr_for(column)` — выражение колонки)."""
-    return to_sql(canonical, {c.key: expr_for(c) for c in columns if c.data_type == "number"})
+    return to_sql(canonical, {c.key: expr_for(c) for c in columns if c.data_type in NUMERIC_TYPES})

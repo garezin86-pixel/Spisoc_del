@@ -49,8 +49,8 @@ export const normalizeFilters = spec => {
 };
 
 /** Убирает условия по колонкам, которых больше нет. Если убирать нечего, возвращает тот же объект. */
-export function pruneFilters(spec, known) {
-    const group = mapTree(asGroup(spec), f => (known.has(f.field) ? f : null));
+export function pruneFilters(spec, known, allowed = () => true) {
+    const group = mapTree(asGroup(spec), f => (known.has(f.field) && allowed(f) ? f : null));
     if (countConditions(group) === countConditions(spec)) return spec;
     return compactFilters(group);
 }

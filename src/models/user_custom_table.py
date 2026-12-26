@@ -24,6 +24,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     false,
     true,
@@ -52,6 +53,14 @@ class UserTableColumnType(str, Enum):
     client = "client"
     deal = "deal"
     user = "user"
+    long_text = "long_text"
+    money = "money"  # сумма в value_number, валюта задаётся у колонки
+    percent = "percent"  # 15 означает 15 %
+    datetime = "datetime"
+    multiselect = "multiselect"
+    email = "email"
+    phone = "phone"
+    url = "url"
     # Вычисляемая колонка: значение считается из формулы по числовым колонкам строки и нигде не хранится
     formula = "formula"
 
@@ -59,7 +68,13 @@ class UserTableColumnType(str, Enum):
 LINK_COLUMN_TYPES = (UserTableColumnType.client.value, UserTableColumnType.deal.value, UserTableColumnType.user.value)
 
 # В какой value_* колонке ячейки хранится значение колонки каждого типа
-CELL_VALUE_COLUMN_BY_TYPE: dict[str, str] = VALUE_COLUMN_BY_TYPE | {t: "value_ref" for t in LINK_COLUMN_TYPES}
+CELL_VALUE_COLUMN_BY_TYPE: dict[str, str] = (
+    VALUE_COLUMN_BY_TYPE
+    | {t: "value_ref" for t in LINK_COLUMN_TYPES}
+    | {t: "value_text" for t in ("long_text", "email", "phone", "url", "multiselect")}
+    | {t: "value_number" for t in ("money", "percent")}
+    | {"datetime": "value_datetime"}
+)
 
 
 def _utcnow() -> datetime:
@@ -95,7 +110,7 @@ class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     table_id: Mapped[int] = mapped_column(ForeignKey("user_custom_tables.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     data_type: Mapped[str] = mapped_column(
-        String(10), nullable=False
+        String(16), nullable=False
     )  # UserTableColumnType; после создания не меняется
     options: Mapped[Optional[list[str]]] = mapped_column(JSON, nullable=True)  # только для типа «список»
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -110,6 +125,7 @@ class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     description: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     max_length: Mapped[Optional[int]] = mapped_column(nullable=True)
     # "block" — нарушение диапазона, длины и повторов не сохраняется; "warn" — сохраняется с предупреждением
+    currency: Mapped[Optional[str]] = mapped_column(String(3), nullable=True)  # только у money
     check_mode: Mapped[str] = mapped_column(String(5), nullable=False, default="block", server_default="block")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
@@ -163,7 +179,8 @@ class UserCustomTableCellModel(AuditMixin, TenantMixin, Base):
         ForeignKey("user_custom_table_columns.id", ondelete="CASCADE"), nullable=False
     )
 
-    value_text: Mapped[Optional[str]] = mapped_column(String(2000), nullable=True)  # текст и список
+    value_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # текстовые типы и списки
+    value_datetime: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     value_number: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
     value_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     value_bool: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
@@ -185,7 +202,15 @@ class UserCustomTableCellModel(AuditMixin, TenantMixin, Base):
             "ix_user_custom_table_cells_cover",
             "row_id",
             "column_id",
-            postgresql_include=["workspace_id", "value_text", "value_number", "value_date", "value_bool", "value_ref"],
+            # без value_text: длинное значение не помещается в запись индекса PostgreSQL
+            postgresql_include=[
+                "workspace_id",
+                "value_number",
+                "value_date",
+                "value_bool",
+                "value_ref",
+                "value_datetime",
+            ],
         ),
         Index("ix_user_custom_table_cells_value_ref", "value_ref"),
     )
@@ -199,6 +224,8 @@ class UserCustomTableCellModel(AuditMixin, TenantMixin, Base):
             return float(raw)
         if isinstance(raw, date):
             return raw.isoformat()
+        if data_type == "multiselect":
+            return [v for v in raw.split("\n") if v]
         return raw
 
     def __str__(self):

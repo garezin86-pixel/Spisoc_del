@@ -15,6 +15,8 @@ from src.repositories.user_custom_table_repository import UserCustomTableReposit
 from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
 from src.repositories.users_repository import UserRepository
 from src.schemas.user_custom_table import (
+    ColumnConvert,
+    ColumnConvertReport,
     DuplicatesReport,
     UserTableColumnCreate,
     UserTableColumnSchema,
@@ -31,6 +33,7 @@ from src.schemas.user_custom_table import (
     UserTableUpdate,
 )
 from src.schemas.user_table_import import ImportFileColumns, TableImportColumnSpec, TableImportReport
+from src.services.table_column_convert import TableColumnConverter
 from src.services.user_custom_table_row_service import UserCustomTableRowService
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.user_table_import_service import UserTableImportService, describe_file
@@ -510,3 +513,24 @@ async def duplicate_row(
 ):
     service = get_user_table_row_service(session)
     return await service.duplicate_row(table_id, row_id, data or UserTableRowCreate(), current_user)
+
+
+@router.post(
+    "/{table_id}/columns/{column_id}/convert",
+    response_model=ColumnConvertReport,
+    summary="Сменить тип колонки",
+    description="`dry_run` (по умолчанию) только сообщает, что не преобразуется. Очистка значений — с `confirm_loss`.",
+    responses={
+        409: {"description": "Нужно подтверждение или смена невозможна"},
+        422: {"description": "Тип не меняется"},
+    },
+)
+async def convert_column(
+    table_id: int,
+    column_id: int,
+    data: ColumnConvert,
+    session: SessionDep,
+    current_user: UserModel = Depends(get_current_user),
+):
+    converter = TableColumnConverter(get_user_table_service(session))
+    return await converter.convert(table_id, column_id, data, current_user)

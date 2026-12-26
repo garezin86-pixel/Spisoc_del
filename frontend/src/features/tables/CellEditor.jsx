@@ -55,6 +55,27 @@ export function CellEditor({ column, value, users, initialText, onCommit, onCanc
                 {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
         );
+    } else if (kind === "multiselect") {
+        input = (
+            <select
+                multiple ref={focus} className="tbl-editor" aria-label={column.label} value={Array.isArray(draft) ? draft : []}
+                size={Math.min(6, (column.options ?? []).length || 1)}
+                onChange={e => setDraft([...e.target.selectedOptions].map(o => o.value))}
+                onKeyDown={onKeyDown} onBlur={() => commit(draft, "blur")}
+            >
+                {(column.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}
+            </select>
+        );
+    } else if (kind === "textarea") {
+        input = (
+            <textarea
+                ref={focus} className="tbl-editor" aria-label={column.label} value={draft} rows={5} maxLength={10000}
+                onChange={e => { setDraft(e.target.value); setError(null); }}
+                // Enter — новая строка; сохраняют Ctrl+Enter, Tab и уход из ячейки
+                onKeyDown={e => { if (e.key !== "Enter" || e.ctrlKey || e.metaKey) onKeyDown(e); else e.stopPropagation(); }}
+                onBlur={() => commit(draft, "blur")}
+            />
+        );
     } else {
         input = (
             <input

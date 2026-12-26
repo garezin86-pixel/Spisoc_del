@@ -30,9 +30,15 @@ export function RowFormModal({ title, fields, onSubmit, onClose }) {
                                     <option value="">выберите…</option>
                                     {(c.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
+                            ) : c.data_type === "multiselect" ? (
+                                <select multiple className="form-input" value={draft[c.key] ?? []} onChange={e => set([...e.target.selectedOptions].map(o => o.value))}>
+                                    {(c.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}
+                                </select>
+                            ) : c.data_type === "long_text" ? (
+                                <textarea className="form-input" rows={4} value={draft[c.key] ?? ""} onChange={e => set(e.target.value)} />
                             ) : (
                                 <input
-                                    className="form-input" type={c.data_type === "date" ? "date" : "text"} value={draft[c.key] ?? ""}
+                                    className="form-input" type={c.data_type === "date" ? "date" : c.data_type === "datetime" ? "datetime-local" : "text"} value={draft[c.key] ?? ""}
                                     inputMode={c.data_type === "number" || LINK_TYPES.includes(c.data_type) ? "decimal" : undefined}
                                     onChange={e => set(e.target.value)}
                                 />

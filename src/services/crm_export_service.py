@@ -19,7 +19,7 @@ import csv
 import io
 import re
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -31,6 +31,8 @@ from src.repositories.client_repository import ClientRepository
 from src.repositories.deal_repository import DealRepository
 from src.repositories.users_repository import UserRepository
 from src.schemas.tables import TableReportSchema
+from src.services.column_types import unpack_multi
+from src.services.table_filters import LOCAL_TZ
 from src.services.table_registry import ColumnDef, SourceDef, parse_user_table_source_key
 
 _STATUS_LABEL = {"active": "Активный", "inactive": "Неактивный", "blacklisted": "Чёрный список"}
@@ -238,11 +240,23 @@ def _iso_date(value: Any) -> str:
         return safe_cell(value)
 
 
+def _local_time(value: Any) -> datetime:
+    """Дата и время своей колонки в выгрузке — по Киеву; значение без пояса считается UTC."""
+    moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(LOCAL_TZ)
+
+
 def table_cell(column: ColumnDef, value: Any, money: bool = False) -> str:
     """Значение ячейки таблицы текстом для CSV: даты ДД.ММ.ГГГГ, флажок Да/Нет, виды и типы по-русски, суммы с
     двумя знаками."""
     if value is None:
         return ""
+    if column.type == "multiselect":
+        return safe_cell(", ".join(unpack_multi(value) if isinstance(value, str) else value))
+    if column.format == "datetime":
+        return _local_time(value).strftime("%d.%m.%Y %H:%M")
     if column.type == "boolean":
         return "Да" if value else "Нет"
     if column.type in ("date", "datetime"):
@@ -280,6 +294,10 @@ def _xlsx_value(column: ColumnDef, value: Any, money: bool) -> tuple[Any, str | 
     сортировка Excel), всё остальное — текст. Текст помечается строкой явно, поэтому «=…» и «@…» не станут формулой."""
     if value is None:
         return None, None
+    if column.type == "multiselect":
+        return ", ".join(unpack_multi(value) if isinstance(value, str) else value), None
+    if column.format == "datetime":
+        return _local_time(value).replace(tzinfo=None), "DD.MM.YYYY HH:MM"
     if column.type == "boolean":
         return ("Да" if value else "Нет"), None
     if column.type in ("date", "datetime"):

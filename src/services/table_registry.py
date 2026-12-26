@@ -36,6 +36,7 @@ from src.models.user_custom_table import (
     UserCustomTableRowModel,
 )
 from src.services import table_tasks_source as tasks_source
+from src.services.column_types import ENGINE_TYPE, NUMERIC_TYPES, OPTION_TYPES, unpack_multi
 from src.services.table_formula import display as formula_display
 from src.services.table_formula import to_sql
 
@@ -53,6 +54,7 @@ OPS_BY_TYPE: dict[str, tuple[str, ...]] = {
     "client": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
     "deal": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
     "boolean": ("eq",),
+    "multiselect": ("in", "not_in", "is_null", "not_null"),
 }
 
 
@@ -78,6 +80,9 @@ class ColumnDef:
     formula: str | None = None  # текст формулы с названиями колонок (для значка в заголовке)
     description: str | None = None
     required: bool = False
+    format: str | None = None  # как показывать: long_text, money, percent, email, phone, url
+    currency: str | None = None
+    decode: Callable[[Any], Any] | None = None  # хранимое значение → значение для API
     sort_expr: Any = None  # порядок сортировки, если он отличается от значения (статусы задач)
 
 
@@ -481,7 +486,7 @@ def user_table_source(
         .correlate_except(cell)
         .scalar_subquery()
         for c in columns
-        if c.data_type == "number"
+        if c.data_type in NUMERIC_TYPES
     }
     for column in columns:
         if column.data_type == "formula":
@@ -539,12 +544,15 @@ def user_table_source(
             ColumnDef(
                 key=column.key,
                 label=column.name,
-                type=column.data_type,
+                type=ENGINE_TYPE.get(column.data_type, column.data_type),
                 expr=expr,
                 description=column.description,
                 required=column.is_required,
                 editable=True,
-                options=tuple(column.options or ()) if column.data_type == "select" else None,
+                format=column.data_type if column.data_type in (*ENGINE_TYPE, "datetime") else None,
+                currency=column.currency,
+                decode=unpack_multi if column.data_type == "multiselect" else None,
+                options=tuple(column.options or ()) if column.data_type in OPTION_TYPES else None,
                 groupable=column.data_type in GROUPABLE_VALUE_TYPES,
             )
         )
