@@ -525,6 +525,9 @@ class UserTableImportService:
         column_ids = [columns[t.key].id for t in targets]
         data_types = [t.data_type for t in targets]
         await self._insert_rows(table.id, valid, column_ids, data_types, user)
+        self.table_service.repo.add_event(
+            table.id, user, "import", f"Импорт из файла: добавлено строк {report.created}"
+        )
         await self.row_repo.session.commit()  # одна транзакция: либо все строки, либо ни одной
         report.created = len(valid)
         await logger.ainfo("user_table_imported", table_id=table.id, user_id=user.id, created=report.created)
@@ -624,6 +627,7 @@ class UserTableImportService:
         column_ids = [c.id for c in columns]
         data_types = [t.data_type for t in targets]
         await self._insert_rows(table.id, valid, column_ids, data_types, user)
+        self.table_service.repo.add_event(table.id, user, "import", f"Заполнена из файла: строк {report.created}")
         await session.commit()
         await session.refresh(table)
         report.created = len(valid)

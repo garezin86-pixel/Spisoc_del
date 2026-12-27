@@ -11,6 +11,7 @@ from src.db import SessionDep
 from src.models.user import UserModel
 from src.repositories.client_repository import ClientRepository
 from src.repositories.deal_repository import DealRepository
+from src.repositories.table_repository import TableRepository
 from src.repositories.user_custom_table_repository import UserCustomTableRepository
 from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
 from src.repositories.users_repository import UserRepository
@@ -18,6 +19,11 @@ from src.schemas.user_custom_table import (
     ColumnConvert,
     ColumnConvertReport,
     DuplicatesReport,
+    TableCopy,
+    TableEventSchema,
+    TableFromSelection,
+    TableFromTemplate,
+    TableTemplateItem,
     UserTableColumnCreate,
     UserTableColumnSchema,
     UserTableColumnUpdate,
@@ -34,6 +40,8 @@ from src.schemas.user_custom_table import (
 )
 from src.schemas.user_table_import import ImportFileColumns, TableImportColumnSpec, TableImportReport
 from src.services.table_column_convert import TableColumnConverter
+from src.services.table_management_service import TableManagementService
+from src.services.table_query_service import TableQueryService
 from src.services.user_custom_table_row_service import UserCustomTableRowService
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.user_table_import_service import UserTableImportService, describe_file
@@ -225,6 +233,36 @@ async def import_rows(
         user=current_user,
         dry_run=dry_run,
     )
+
+
+def get_management_service(session: SessionDep) -> TableManagementService:
+    return TableManagementService(get_user_table_service(session))
+
+
+@router.get("/templates", response_model=list[TableTemplateItem], summary="Шаблоны таблиц")
+async def list_templates(session: SessionDep, current_user: UserModel = Depends(get_current_user)):
+    return await get_management_service(session).templates(current_user)
+
+
+@router.post("/from-template", response_model=UserTableSchema, status_code=201, summary="Таблица из шаблона")
+async def create_from_template(
+    data: TableFromTemplate, session: SessionDep, current_user: UserModel = Depends(get_current_user)
+):
+    return await get_management_service(session).from_template(data, current_user)
+
+
+@router.post(
+    "/from-selection",
+    response_model=UserTableSchema,
+    status_code=201,
+    summary="Таблица из выборки CRM",
+    description="Строки — ссылки на клиентов или сделки по тем же фильтрам и поиску, что в таблице CRM.",
+)
+async def create_from_selection(
+    data: TableFromSelection, session: SessionDep, current_user: UserModel = Depends(get_current_user)
+):
+    query_service = TableQueryService(TableRepository(session))
+    return await get_management_service(session).from_selection(data, query_service, current_user)
 
 
 @router.get(
@@ -534,3 +572,25 @@ async def convert_column(
 ):
     converter = TableColumnConverter(get_user_table_service(session))
     return await converter.convert(table_id, column_id, data, current_user)
+
+
+@router.post("/{table_id}/copy", response_model=UserTableSchema, status_code=201, summary="Копия таблицы")
+async def copy_table(
+    table_id: int, data: TableCopy, session: SessionDep, current_user: UserModel = Depends(get_current_user)
+):
+    return await get_management_service(session).copy(table_id, data, current_user)
+
+
+@router.post("/{table_id}/archive", response_model=UserTableSchema, summary="В архив")
+async def archive_table(table_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)):
+    return await get_management_service(session).set_archived(table_id, True, current_user)
+
+
+@router.post("/{table_id}/unarchive", response_model=UserTableSchema, summary="Из архива")
+async def unarchive_table(table_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)):
+    return await get_management_service(session).set_archived(table_id, False, current_user)
+
+
+@router.get("/{table_id}/journal", response_model=list[TableEventSchema], summary="Журнал операций")
+async def table_journal(table_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)):
+    return await get_management_service(session).journal(table_id, current_user)

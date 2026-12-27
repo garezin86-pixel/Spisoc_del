@@ -138,6 +138,9 @@ class TableColumnConverter:
         column.data_type = new_type
         column.options = spec.options
         column.currency = spec.currency
+        self.repo.add_event(
+            table.id, user, "column_type", f"Тип колонки «{column.name}»: {old_type} → {new_type}, очищено: {failed}"
+        )
         await self.repo.update_column(column)
         await logger.ainfo("user_table_column_converted", column_id=column.id, old=old_type, new=new_type)
         return report.model_copy(update={"applied": True})

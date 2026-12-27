@@ -11,6 +11,8 @@ import { ImportRowsModal } from "./ImportRowsModal";
 import { PasteDialog } from "./PasteDialog";
 import { CellHistoryModal } from "./CellHistoryModal";
 import { RulesModal } from "./RulesModal";
+import { ManageTableModal } from "./ManageTableModal";
+import { SelectionModal } from "./TableSourceModals";
 import { DENSITIES, HOTKEYS, loadDensity, rowPosition, saveDensity, screenShortcut } from "./viewPrefs";
 import { DuplicatesModal } from "./DuplicatesModal";
 import { RowFormModal } from "./RowFormModal";
@@ -56,7 +58,7 @@ const without = (map, key) => {
 // bus — шина событий `rows_changed` (живая синхронизация, этап 7.4); без неё таблица обновляется только вручную.
 // Для своих таблиц (`uct_<id>`): «+ строка», импорт, настройки и удаление строк по правам таблицы (этап 7.5);
 // onSourcesChanged — таблицу переименовали или изменили доступ, onTableDeleted — удалили.
-export function TableView({ token, source, canManage = false, bus = null, onSourcesChanged, onTableDeleted, onOpenTask }) {
+export function TableView({ token, source, canManage = false, bus = null, onSourcesChanged, onTableDeleted, onTableCreated, onOpenTask }) {
     const [meta, setMeta] = useState(null);
     const [metaError, setMetaError] = useState(null);
     const [keys, setKeys] = useState([]);
@@ -754,6 +756,16 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("duplicates")}>Дубликаты</button>
                     </div>
                 )}
+                {isUserTable && userTable && (
+                    <div className="tbl-actions">
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("manage")}>Управление</button>
+                    </div>
+                )}
+                {(source === "clients" || source === "deals") && mode === MODES.table && onTableCreated && (
+                    <div className="tbl-actions">
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={!data.total} onClick={() => setDialog("selection")}>Таблица из выборки</button>
+                    </div>
+                )}
                 {isUserTable && (actions.addRow || actions.importRows || actions.settings) && (
                     <div className="tbl-actions">
                         {actions.addRow && <button type="button" className="btn btn-primary btn-sm" disabled={rowBusy} onClick={addRow}>+ строка</button>}
@@ -938,6 +950,18 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             )}
             {dialog === "fields" && fieldsEntity && (
                 <CustomFieldsModal token={token} initialEntity={fieldsEntity} onClose={() => setDialog(null)} onChanged={refreshAll} />
+            )}
+            {dialog === "manage" && userTable && (
+                <ManageTableModal
+                    token={token} table={userTable} onClose={() => setDialog(null)}
+                    onChanged={async () => { refreshAll(); await onSourcesChanged?.(); }} onCopied={async created => { await onTableCreated?.(created); }}
+                />
+            )}
+            {dialog === "selection" && (
+                <SelectionModal
+                    token={token} source={source} total={data.total} filters={filters} search={searchQuery} columns={keys}
+                    onClose={() => setDialog(null)} onCreated={async created => { await onTableCreated?.(created); }}
+                />
             )}
             {dialog === "settings" && (
                 <TableSettingsModal

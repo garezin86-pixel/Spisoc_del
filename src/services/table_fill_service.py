@@ -32,7 +32,7 @@ class TableFillService:
             return
         table = await self.repo.get_user_table(table_id)
         member_can_edit = (await self.repo.user_table_member_access(user.id)).get(table_id)
-        if table is None or not can_edit_table_rows(table, user, member_can_edit):
+        if table is None or table.archived_at is not None or not can_edit_table_rows(table, user, member_can_edit):
             raise HTTPException(403, "Нет права менять эту таблицу")
 
     async def set_fills(self, source_key: str, data: FillRequest, user: UserModel) -> FillResult:

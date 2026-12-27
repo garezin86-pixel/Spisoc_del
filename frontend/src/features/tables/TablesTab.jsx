@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CreateTableModal } from "./CreateTableModal";
 import { FromFileModal } from "./FromFileModal";
 import { TableView } from "./TableView";
+import { ArchiveModal, TemplateModal } from "./TableSourceModals";
+import { groupTables, loadOrder, moveTable, saveOrder } from "./tableList";
 import { FLUSH_DELAY_MS, needsSourcesReload } from "./liveSync";
 import { listSources } from "./tablesApi";
 import { loadLastSource, saveLastSource } from "./tableLogic";
@@ -16,7 +18,10 @@ export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) 
     const [sources, setSources] = useState(null);
     const [error, setError] = useState(null);
     const [source, setSource] = useState(() => loadLastSource());
-    const [dialog, setDialog] = useState(null); // create | file
+    const [dialog, setDialog] = useState(null); // create | file | template | archive
+    const [query, setQuery] = useState("");
+    const [order, setOrder] = useState(loadOrder);
+    const [ordering, setOrdering] = useState(false); // показывать стрелки перемещения
 
     const requestRef = useRef(0); // ответ устаревшего запроса списка не должен перезаписать свежий
     const timerRef = useRef(null);
@@ -66,6 +71,11 @@ export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) 
     const mine = sources.filter(s => s.key.startsWith(USER_TABLE_PREFIX));
     const current = sources.find(s => s.key === source);
 
+    const move = (key, delta) => {
+        const next = moveTable(mine, order, key, delta);
+        setOrder(next);
+        saveOrder(next);
+    };
     const item = s => (
         <li key={s.key}>
             <button
@@ -74,6 +84,12 @@ export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) 
             >
                 {s.label}
             </button>
+            {ordering && s.key.startsWith(USER_TABLE_PREFIX) && (
+                <span className="tbl-source-move">
+                    <button type="button" className="btn btn-ghost btn-sm" aria-label={`Выше: ${s.label}`} onClick={() => move(s.key, -1)}>↑</button>
+                    <button type="button" className="btn btn-ghost btn-sm" aria-label={`Ниже: ${s.label}`} onClick={() => move(s.key, 1)}>↓</button>
+                </span>
+            )}
         </li>
     );
 
@@ -87,24 +103,39 @@ export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) 
                 <div className="tbl-head-actions">
                     <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog("create")}>+ Новая таблица</button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("file")}>Из файла</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("template")}>Из шаблона</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialog("archive")}>Архив</button>
                 </div>
             </div>
             <div className="tbl-layout">
                 <nav className="tbl-sources" aria-label="Источники таблиц">
                     <ul>{own.map(item)}</ul>
                     {mine.length > 0 && <div className="tbl-sources-title">Мои таблицы</div>}
-                    {mine.length > 0 && <ul>{mine.map(item)}</ul>}
+                    {mine.length > 1 && (
+                        <div className="tbl-actions">
+                            <input type="search" className="form-input tbl-source-search" placeholder="Найти таблицу" aria-label="Найти таблицу" value={query} onChange={e => setQuery(e.target.value)} />
+                            <button type="button" className={`btn btn-sm ${ordering ? "btn-primary" : "btn-ghost"}`} aria-pressed={ordering} title="Изменить порядок" onClick={() => setOrdering(v => !v)}>⇅</button>
+                        </div>
+                    )}
+                    {groupTables(mine, order, query).map(group => (
+                        <div key={group.folder}>
+                            {group.folder && <div className="tbl-sources-folder">📁 {group.folder}</div>}
+                            <ul>{group.items.map(item)}</ul>
+                        </div>
+                    ))}
                 </nav>
                 <section className="tbl-main" aria-label={current?.label ?? "Таблица"}>
                     {current ? <TableView
                         key={current.key} token={token} source={current.key} canManage={canManage} bus={bus}
                         onOpenTask={onOpenTask}
-                        onSourcesChanged={() => loadSources(true)} onTableDeleted={() => loadSources(true)}
+                        onSourcesChanged={() => loadSources(true)} onTableDeleted={() => loadSources(true)} onTableCreated={created}
                     /> : <div className="empty-state"><p>Нет доступных таблиц.</p></div>}
                 </section>
             </div>
             {dialog === "create" && <CreateTableModal token={token} onClose={() => setDialog(null)} onCreated={created} />}
             {dialog === "file" && <FromFileModal token={token} onClose={() => setDialog(null)} onCreated={created} />}
+            {dialog === "template" && <TemplateModal token={token} onClose={() => setDialog(null)} onCreated={created} />}
+            {dialog === "archive" && <ArchiveModal token={token} onClose={() => setDialog(null)} onRestored={() => loadSources(true)} />}
         </div>
     );
 }

@@ -5,6 +5,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.schemas.custom_field import _name, _options
+from src.schemas.tables import FilterSpec
 from src.services.column_types import (
     LENGTH_TYPES,
     MAX_LONG_TEXT_LENGTH,
@@ -276,6 +277,21 @@ class UserTableUpdate(BaseModel):
     visibility: Optional[UserTableVisibilityName] = None
     owner_id: Optional[int] = Field(default=None, ge=1)
 
+    folder: Optional[str] = Field(default=None, max_length=80)  # null или "" — без папки
+    is_template: Optional[bool] = None
+
+    @field_validator("folder")
+    @classmethod
+    def _folder(cls, v):
+        return " ".join((v or "").split()) or None
+
+    @field_validator("is_template")
+    @classmethod
+    def _flag(cls, v):
+        if v is None:
+            raise ValueError("Значение нельзя очистить")
+        return v
+
     @field_validator("name")
     @classmethod
     def _n(cls, v):
@@ -306,6 +322,9 @@ class UserTableListItem(BaseModel):
     columns_count: int = 0
     can_edit_rows: bool = Field(True, description="Может ли текущий пользователь менять строки")
     can_manage: bool = Field(False, description="Может ли менять структуру, настройки и участников")
+    folder: Optional[str] = None
+    is_template: bool = False
+    archived: bool = False
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -320,6 +339,9 @@ class UserTableSchema(BaseModel):
     can_edit_rows: bool = Field(True, description="Может ли текущий пользователь менять строки")
     can_manage: bool = Field(False, description="Может ли менять структуру, настройки и участников")
     columns: list[UserTableColumnSchema] = Field(default_factory=list)
+    folder: Optional[str] = None
+    is_template: bool = False
+    archived: bool = False
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -423,3 +445,55 @@ class DuplicatesReport(BaseModel):
     total_groups: int
     total_rows: int = Field(..., description="Сколько строк входит во все группы")
     truncated: bool = False
+
+
+class TableCopy(BaseModel):
+    name: str = Field(..., max_length=100)
+    with_data: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _n(cls, v):
+        return _name(v)
+
+
+class TableFromTemplate(BaseModel):
+    template: str = Field(..., max_length=40, description="`builtin:<имя>` или `table:<id>`")
+    name: str = Field(..., max_length=100)
+    visibility: Literal["private", "shared", "restricted"] = "private"
+
+    @field_validator("name")
+    @classmethod
+    def _n(cls, v):
+        return _name(v)
+
+
+class TableFromSelection(BaseModel):
+    """Таблица со ссылками на клиентов или сделки из текущей выборки CRM."""
+
+    name: str = Field(..., max_length=100)
+    source: Literal["clients", "deals"]
+    visibility: Literal["private", "shared", "restricted"] = "private"
+    filters: FilterSpec = Field(default_factory=list)
+    search: Optional[str] = Field(None, max_length=100)
+    columns: Optional[list[str]] = Field(None, max_length=50, description="Видимые колонки: по ним идёт поиск")
+
+    @field_validator("name")
+    @classmethod
+    def _n(cls, v):
+        return _name(v)
+
+
+class TableTemplateItem(BaseModel):
+    key: str
+    name: str
+    description: Optional[str] = None
+    columns: list[str]
+
+
+class TableEventSchema(BaseModel):
+    id: int
+    action: str
+    summary: str
+    username: Optional[str] = None
+    created_at: datetime

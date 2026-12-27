@@ -114,15 +114,25 @@ class UserCustomTableService:
         table = await self._visible_table_or_404(table_id, user)
         if not can_edit_table_rows(table, user, await self._member_can_edit(table, user)):
             raise HTTPException(403, "В этой таблице у вас доступ только на чтение")
+        self._require_active(table)
         return table
 
     async def list_columns(self, table_id: int) -> list[UserCustomTableColumnModel]:
         return await self.repo.list_columns(table_id)
 
-    async def _managed_table_or_error(self, table_id: int, user: UserModel) -> UserCustomTableModel:
+    @staticmethod
+    def _require_active(table: UserCustomTableModel) -> None:
+        if table.archived_at is not None:
+            raise HTTPException(409, "Таблица в архиве: сначала верните её из архива")
+
+    async def _managed_table_or_error(
+        self, table_id: int, user: UserModel, allow_archived: bool = False
+    ) -> UserCustomTableModel:
         table = await self._visible_table_or_404(table_id, user)
         if not can_manage_table(table, user):
             raise HTTPException(403, "Менять таблицу может владелец, admin или manager")
+        if not allow_archived:
+            self._require_active(table)
         return table
 
     @staticmethod
@@ -152,7 +162,10 @@ class UserCustomTableService:
             icon=table.icon,
             visibility=table.visibility,
             owner_id=table.owner_id,
-            can_edit_rows=can_edit_table_rows(table, user, member_can_edit),
+            can_edit_rows=table.archived_at is None and can_edit_table_rows(table, user, member_can_edit),
+            folder=table.folder,
+            is_template=table.is_template,
+            archived=table.archived_at is not None,
             can_manage=can_manage_table(table, user),
             columns=[self._column_schema(c, columns) for c in columns],
             created_at=table.created_at,
@@ -173,7 +186,10 @@ class UserCustomTableService:
                 visibility=t.visibility,
                 owner_id=t.owner_id,
                 columns_count=counts.get(t.id, 0),
-                can_edit_rows=can_edit_table_rows(t, user, member_access.get(t.id)),
+                can_edit_rows=t.archived_at is None and can_edit_table_rows(t, user, member_access.get(t.id)),
+                folder=t.folder,
+                is_template=t.is_template,
+                archived=t.archived_at is not None,
                 can_manage=can_manage_table(t, user),
                 created_at=t.created_at,
                 updated_at=t.updated_at,
@@ -218,7 +234,9 @@ class UserCustomTableService:
             )
             for i, c in enumerate(data.columns)
         ]
-        created = await self.repo.create_table(table, columns)
+        created = await self.repo.create_table(
+            table, columns, event=(user, "create", f"Таблица создана, колонок: {len(columns)}")
+        )
         await logger.ainfo("user_table_created", table_id=created.id, columns=len(columns))
         return await self._schema(created, user)
 
@@ -234,12 +252,13 @@ class UserCustomTableService:
         self.repo.set_audit_user(user.id)
         for key, value in changes.items():
             setattr(table, key, value)
+        self.repo.add_event(table_id, user, "settings", "Изменены настройки: " + ", ".join(sorted(changes)))
         updated = await self.repo.update_table(table)
         await logger.ainfo("user_table_updated", table_id=table_id)
         return await self._schema(updated, user)
 
     async def delete_table(self, table_id: int, user: UserModel) -> dict:
-        table = await self._managed_table_or_error(table_id, user)
+        table = await self._managed_table_or_error(table_id, user, allow_archived=True)
         self.repo.set_audit_user(user.id)
         await self.repo.soft_delete_table(table)
         await logger.ainfo("user_table_deleted", table_id=table_id)
@@ -363,6 +382,7 @@ class UserCustomTableService:
         if data.is_required and data.default_value is None:
             if await UserCustomTableRowRepository(self.repo.session).count_rows(table.id):
                 raise HTTPException(409, "В таблице уже есть строки: задайте значение по умолчанию")
+        self.repo.add_event(table.id, user, "column_add", f"Добавлена колонка «{data.name}»")
         created = await self.repo.create_column(column)
         if created.is_required:
             await self._fill_required(created, default_of(created), user)
@@ -391,6 +411,9 @@ class UserCustomTableService:
         self.repo.set_audit_user(user.id)
         for key, value in changes.items():
             setattr(column, key, value)
+        self.repo.add_event(
+            table.id, user, "column_edit", f"Изменена колонка «{column.name}»: " + ", ".join(sorted(changes))
+        )
         updated = await self.repo.update_column(column)
         await logger.ainfo("user_table_column_updated", table_id=table.id, column_id=column_id)
         return self._column_schema(updated, existing)
@@ -405,6 +428,7 @@ class UserCustomTableService:
                 409, f"Колонка «{column.name}» используется в формулах: {names}. Сначала измените или удалите их"
             )
         self.repo.set_audit_user(user.id)
+        self.repo.add_event(table.id, user, "column_delete", f"Удалена колонка «{column.name}»")
         await self.repo.soft_delete_column(column)
         await logger.ainfo("user_table_column_deleted", table_id=table.id, column_id=column_id)
         return {"message": f"Column {column_id} deleted"}
@@ -453,6 +477,7 @@ class UserCustomTableService:
         for user_id, member in existing.items():
             if user_id not in wanted and not member.is_deleted:
                 member.soft_delete(self.repo.session)
+        self.repo.add_event(table.id, user, "members", f"Изменён список участников: {len(wanted)}")
         await self.repo.commit()
         await logger.ainfo("user_table_members_set", table_id=table.id, members=len(wanted))
         return await self._member_schemas(table.id)

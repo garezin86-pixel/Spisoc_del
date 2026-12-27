@@ -303,3 +303,9 @@
 /* ссылки в ячейках читаются на любой заливке и в обеих темах */
 .tbl-grid td a { color: inherit; text-decoration: underline; }
 .tbl-keys { margin: 0; padding-left: 18px; font-size: 0.85rem; columns: 2 260px; }
+
+/* Список таблиц: поиск, папки, порядок; журнал */
+.tbl-source-search { min-width: 0; flex: 1 1 100px; }
+.tbl-sources-folder { margin: 8px 0 2px; font-size: 0.8rem; opacity: .75; overflow-wrap: anywhere; }
+.tbl-source-move { display: flex; gap: 4px; }
+.tbl-journal { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }

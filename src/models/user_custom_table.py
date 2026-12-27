@@ -93,6 +93,10 @@ class UserCustomTableModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base):
     )
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
+    folder: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    is_template: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
@@ -100,6 +104,21 @@ class UserCustomTableModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base):
 
     def __str__(self):
         return f"{self.name} (id={self.id})"
+
+
+class UserTableEventModel(TenantMixin, Base):
+    """Журнал операций с таблицей: структура, импорт, архив. Только дописывается."""
+
+    __tablename__ = "user_table_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    table_id: Mapped[int] = mapped_column(
+        ForeignKey("user_custom_tables.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    action: Mapped[str] = mapped_column(String(20), nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
 class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base):

@@ -263,3 +263,15 @@ export function setDefaultView(token, source, key) {
 export function convertUserColumn(token, tableId, columnId, body) {
     return apiRequest({ path: `/user-custom-tables/${tableId}/columns/${columnId}/convert`, method: "POST", token, body });
 }
+
+// ─── Управление своими таблицами ─────────────────────────────────────────────
+const UCT = "/user-custom-tables";
+const post = (token, path, body) => apiRequest({ path: `${UCT}${path}`, method: "POST", token, body });
+
+export const listAllUserTables = token => apiRequest({ path: UCT, token });
+export const listTemplates = token => apiRequest({ path: `${UCT}/templates`, token });
+export const createFromTemplate = (token, body) => post(token, "/from-template", body);
+export const createFromSelection = (token, body) => post(token, "/from-selection", body);
+export const copyUserTable = (token, tableId, body) => post(token, `/${tableId}/copy`, body);
+export const setTableArchived = (token, tableId, archived) => post(token, `/${tableId}/${archived ? "archive" : "unarchive"}`);
+export const getTableJournal = (token, tableId) => apiRequest({ path: `${UCT}/${tableId}/journal`, token });

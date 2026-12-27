@@ -2,10 +2,12 @@
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models.user import UserModel
 from src.models.user_custom_table import (
     UserCustomTableColumnModel,
     UserCustomTableMemberModel,
     UserCustomTableModel,
+    UserTableEventModel,
     UserTableVisibility,
 )
 from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
@@ -64,13 +66,20 @@ class UserCustomTableRepository:
         )
         return result.scalar_one_or_none()
 
-    async def create_table(self, table: UserCustomTableModel, columns: list[UserCustomTableColumnModel]):
+    async def create_table(
+        self,
+        table: UserCustomTableModel,
+        columns: list[UserCustomTableColumnModel],
+        event: tuple[UserModel, str, str] | None = None,
+    ):
         """Таблица вместе с начальными колонками одной транзакцией."""
         self.session.add(table)
         await self.session.flush()
         for column in columns:
             column.table_id = table.id
             self.session.add(column)
+        if event is not None:
+            self.add_event(table.id, *event)
         await self.session.commit()
         await self.session.refresh(table)
         return table
@@ -174,3 +183,11 @@ class UserCustomTableRepository:
         """Заполненные значения колонки в живых строках (для проверки перед включением правила)."""
         rows = await UserCustomTableRowRepository(self.session).column_values(table_id, column_id, value_attr)
         return [value for _row_id, value in rows]
+
+    def add_event(self, table_id: int, user: UserModel, action: str, summary: str) -> None:
+        """Строка журнала. Сохраняется тем же коммитом, что и сама операция: вызывать до него."""
+        self.session.add(
+            UserTableEventModel(
+                workspace_id=user.workspace_id, table_id=table_id, user_id=user.id, action=action, summary=summary[:500]
+            )
+        )

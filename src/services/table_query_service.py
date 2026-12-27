@@ -92,8 +92,8 @@ class TableQueryService:
         sources = [SourceSchema(key=s.key, label=s.label) for s in SOURCES.values()]
         member_access = await self.repo.user_table_member_access(current_user.id)
         for table in await self.repo.list_user_tables():
-            if can_view_table(table, current_user, member_access.get(table.id)):
-                sources.append(SourceSchema(key=f"uct_{table.id}", label=table.name))
+            if table.archived_at is None and can_view_table(table, current_user, member_access.get(table.id)):
+                sources.append(SourceSchema(key=f"uct_{table.id}", label=table.name, folder=table.folder))
         return sources
 
     async def resolve(self, source_key: str, current_user: UserModel) -> tuple[SourceDef, dict[str, ColumnDef]]:

@@ -46,6 +46,7 @@ class TableSort(BaseModel):
 
 
 class SourceSchema(BaseModel):
+    folder: Optional[str] = None
     key: str
     label: str
 
