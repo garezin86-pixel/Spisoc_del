@@ -23,7 +23,9 @@ export function CellEditor({ column, value, users, initialText, onCommit, onCanc
         onCancel();
     };
     const onKeyDown = e => {
-        if (e.key === "Enter") { e.preventDefault(); commit(draft, "enter"); }
+        // Ctrl+D при открытом редакторе — не повод открывать окно закладки браузера
+        if ((e.ctrlKey || e.metaKey) && e.code === "KeyD") e.preventDefault();
+        else if (e.key === "Enter") { e.preventDefault(); commit(draft, "enter"); }
         else if (e.key === "Tab") { e.preventDefault(); commit(draft, e.shiftKey ? "shift-tab" : "tab"); }
         else if (e.key === "Escape") { e.preventDefault(); cancel(); }
     };

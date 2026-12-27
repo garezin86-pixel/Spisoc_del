@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Modal } from "../../components/Modal";
-import { MAX_RULES, describeRule, findOp, normalizeRule, opsFor } from "./conditional";
+import { MAX_RULES, describeRule, ruleCoverage, findOp, normalizeRule, opsFor } from "./conditional";
 import { FILL_PALETTE, fillClass } from "./layout";
 
 // Окно «Условное форматирование»: правила «если значение такое, закрасить ячейку». Для колонки действует первое
 // подходящее правило сверху вниз; цвет, поставленный вручную, всегда сильнее правила. Правила хранятся в браузере.
-export function RulesModal({ columns, rules, onChange, onClose, shared = [], canShare = false, onShare }) {
+export function RulesModal({ columns, rules, onChange, onClose, shared = [], canShare = false, onShare, items = [], fills = {} }) {
     const first = columns[0];
-    const [form, setForm] = useState({ column: first?.key ?? "", op: first ? opsFor(first.type)[0].key : "", value: "", value2: "", color: "red" });
+    const [form, setForm] = useState({ column: first?.key ?? "", op: first ? opsFor(first.type)[0].key : "", value: "", value2: "", color: "red", textColor: "", bold: false, target: "cell" });
+    const [editing, setEditing] = useState(null); // { id, shared } — изменяемое правило
     const [error, setError] = useState(null);
 
     const column = columns.find(c => c.key === form.column);
@@ -20,11 +21,41 @@ export function RulesModal({ columns, rules, onChange, onClose, shared = [], can
 
     const add = e => {
         e.preventDefault();
-        if (rules.length >= MAX_RULES) { setError(`Не больше ${MAX_RULES} правил`); return; }
-        const result = normalizeRule(form, columns);
+        if (!editing && rules.length >= MAX_RULES) { setError(`Не больше ${MAX_RULES} правил`); return; }
+        const result = normalizeRule(editing ? { ...form, id: editing.id } : form, columns);
         if (!result.ok) { setError(result.error); return; }
-        onChange([...rules, result.rule]);
+        const replace = list => list.map(r => (r.id === editing.id ? result.rule : r)); // место в порядке сохраняется
+        if (editing?.shared) {
+            saveShared(replace(shared)).then(ok => { if (ok) setEditing(null); });
+            return;
+        }
+        onChange(editing ? replace(rules) : [...rules, result.rule]);
+        setEditing(null);
         setForm(f => ({ ...f, value: "", value2: "" }));
+    };
+    const coverage = rule => {
+        const got = ruleCoverage(rule, columns, items, fills);
+        if (!got) return null;
+        return (
+            <span className="tbl-hint">
+                {" "}· подходит строк на странице: {got.found}
+                {got.painted > 0 && `, у ${got.painted} фон закрыт ручной заливкой`}
+            </span>
+        );
+    };
+    const edit = (rule, isShared) => {
+        setEditing({ id: rule.id, shared: isShared });
+        set({
+            column: rule.column, op: rule.op, value: String(rule.value ?? ""), value2: String(rule.value2 ?? ""),
+            color: rule.color ?? "", textColor: rule.textColor ?? "", bold: Boolean(rule.bold), target: rule.target ?? "cell",
+        });
+    };
+    const moveShared = (index, delta) => {
+        const next = [...shared];
+        const target = index + delta;
+        if (target < 0 || target >= next.length) return;
+        [next[index], next[target]] = [next[target], next[index]];
+        saveShared(next);
     };
     const remove = id => onChange(rules.filter(r => r.id !== id));
     // Общие правила живут на сервере: список заменяется целиком, личная копия убирается только после успеха
@@ -69,9 +100,10 @@ export function RulesModal({ columns, rules, onChange, onClose, shared = [], can
                     {rules.map((rule, i) => (
                         <li key={rule.id} className="tbl-rule">
                             <span className={`tbl-swatch ${fillClass(rule.color)}`} aria-hidden="true" />
-                            <span className="tbl-rule-text">{describeRule(rule, columns)}</span>
+                            <span className="tbl-rule-text">{describeRule(rule, columns)}{coverage(rule)}</span>
                             <button type="button" className="btn btn-ghost btn-sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Выше">↑</button>
                             <button type="button" className="btn btn-ghost btn-sm" disabled={i === rules.length - 1} onClick={() => move(i, 1)} aria-label="Ниже">↓</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => edit(rule, false)} aria-label="Изменить правило">✎</button>
                             <button type="button" className="btn btn-ghost btn-sm" onClick={() => remove(rule.id)} aria-label="Удалить правило">✕</button>
                             {canShare && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => share(rule)}>Сделать общим</button>}
                         </li>
@@ -83,10 +115,17 @@ export function RulesModal({ columns, rules, onChange, onClose, shared = [], can
                 <div>
                     <div className="form-label">Общие правила</div>
                     <ul className="tbl-rules">
-                        {shared.map(rule => (
+                        {shared.map((rule, i) => (
                             <li key={rule.id} className="tbl-rule">
                                 <span className={`tbl-swatch ${fillClass(rule.color)}`} aria-hidden="true" />
-                                <span className="tbl-rule-text">{describeRule(rule, columns)}</span>
+                                <span className="tbl-rule-text">{describeRule(rule, columns)}{coverage(rule)}</span>
+                                {canShare && (
+                                    <>
+                                        <button type="button" className="btn btn-ghost btn-sm" disabled={busy || i === 0} onClick={() => moveShared(i, -1)} aria-label="Общее правило выше">↑</button>
+                                        <button type="button" className="btn btn-ghost btn-sm" disabled={busy || i === shared.length - 1} onClick={() => moveShared(i, 1)} aria-label="Общее правило ниже">↓</button>
+                                        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => edit(rule, true)} aria-label="Изменить общее правило">✎</button>
+                                    </>
+                                )}
                                 {canShare && (
                                     <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label="Удалить общее правило"
                                         onClick={() => saveShared(shared.filter(r => r.id !== rule.id))}>✕</button>
@@ -123,14 +162,29 @@ export function RulesModal({ columns, rules, onChange, onClose, shared = [], can
                     )}
                 </div>
                 <div className="tbl-rule-row">
-                    <span className="tbl-fillbar-label">Цвет:</span>
+                    <select className="form-input tbl-group-op" aria-label="Что оформлять" value={form.target} onChange={e => set({ target: e.target.value })}>
+                        <option value="cell">ячейку</option>
+                        <option value="row">всю строку</option>
+                    </select>
+                    <select className="form-input tbl-group-op" aria-label="Цвет текста" value={form.textColor} onChange={e => set({ textColor: e.target.value })}>
+                        <option value="">цвет текста: обычный</option>
+                        {FILL_PALETTE.map(p => <option key={p.key} value={p.key}>текст: {p.label.toLowerCase()}</option>)}
+                    </select>
+                    <label className="tbl-hint">
+                        <input type="checkbox" checked={form.bold} onChange={e => set({ bold: e.target.checked })} /> Жирный
+                    </label>
+                </div>
+                <div className="tbl-rule-row">
+                    <span className="tbl-fillbar-label">Фон:</span>
+                    <button type="button" className={`btn btn-ghost btn-sm${form.color ? "" : " is-picked"}`} aria-pressed={!form.color} onClick={() => set({ color: "" })}>без фона</button>
                     {FILL_PALETTE.map(p => (
                         <button
                             key={p.key} type="button" className={`tbl-swatch ${fillClass(p.key)}${form.color === p.key ? " is-picked" : ""}`}
                             title={p.label} aria-label={p.label} aria-pressed={form.color === p.key} onClick={() => set({ color: p.key })}
                         />
                     ))}
-                    <button type="submit" className="btn btn-primary btn-sm" style={{ marginLeft: "auto" }}>Добавить правило</button>
+                    {editing && <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => setEditing(null)}>Отмена</button>}
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={busy} style={editing ? undefined : { marginLeft: "auto" }}>{editing ? "Сохранить правило" : "Добавить правило"}</button>
                 </div>
             </form>
         </Modal>

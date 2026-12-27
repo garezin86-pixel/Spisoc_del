@@ -11,6 +11,7 @@ import { ImportRowsModal } from "./ImportRowsModal";
 import { PasteDialog } from "./PasteDialog";
 import { CellHistoryModal } from "./CellHistoryModal";
 import { RulesModal } from "./RulesModal";
+import { DENSITIES, HOTKEYS, loadDensity, rowPosition, saveDensity, screenShortcut } from "./viewPrefs";
 import { DuplicatesModal } from "./DuplicatesModal";
 import { RowFormModal } from "./RowFormModal";
 import { loadColumnAggregates, saveColumnAggregates, withColumnAggregate } from "./columnAggregates";
@@ -96,6 +97,27 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [historyBusy, setHistoryBusy] = useState(false);
     const [rules, setRules] = useState(() => loadRules(source)); // условное форматирование: хранится в браузере по источнику
     const [showRules, setShowRules] = useState(false);
+    const [density, setDensity] = useState(loadDensity);
+    const [fullscreen, setFullscreen] = useState(false);
+    const [showKeys, setShowKeys] = useState(false);
+    const [gotoText, setGotoText] = useState("");
+    const [jump, setJump] = useState(null); // { page, index, n }
+    const searchRef = useRef(null);
+    const gotoRef = useRef(null);
+    useEffect(() => {
+        const onKey = e => {
+            const action = screenShortcut(e);
+            if (action) {
+                e.preventDefault();
+                if (action === "fullscreen") setFullscreen(f => !f);
+                else (action === "search" ? searchRef : gotoRef).current?.focus();
+            } else if (e.key === "Escape" && !e.defaultPrevented && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) {
+                setFullscreen(false);
+            }
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
     const [warnings, setWarnings] = useState([]); // нарушения колонок в режиме «предупреждение»
     const [shared, setShared] = useState({ rules: [], can_edit: false }); // общие правила с сервера
     // перечитываются при открытии таблицы и окна правил; без них таблица работает как раньше
@@ -669,7 +691,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const errorMessages = Object.values(cellErrors);
 
     return (
-        <div className="tbl-view">
+        <div className={`tbl-view tbl-density-${density}${fullscreen ? " is-fullscreen" : ""}`}>
             <ViewsBar
                 views={views} activeKey={activeViewKey} dirty={viewDirty} busy={viewBusy} onSelect={selectView}
                 onSaveAs={() => setDialog("save-view")} onRename={() => setDialog("rename-view")}
@@ -681,10 +703,43 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     {viewNotice} <button type="button" className="btn btn-ghost btn-sm" onClick={() => setViewNotice(null)}>Понятно</button>
                 </div>
             )}
+            <div className="tbl-actions tbl-screenbar">
+                {mode === MODES.table && (
+                    <form
+                        className="tbl-actions"
+                        onSubmit={e => {
+                            e.preventDefault();
+                            const found = rowPosition(gotoText, data.total, PAGE_SIZE);
+                            if (!found) { setActionError(`Строки с номером «${gotoText}» нет: всего ${data.total}`); return; }
+                            setActionError(null);
+                            setPage(found.page);
+                            setJump(j => ({ ...found, n: (j?.n ?? 0) + 1 }));
+                        }}
+                    >
+                        <input
+                            ref={gotoRef} className="form-input tbl-goto" inputMode="numeric" value={gotoText} placeholder="№ по порядку"
+                            aria-label="Перейти к строке по порядковому номеру" onChange={e => setGotoText(e.target.value)}
+                        />
+                        <button type="submit" className="btn btn-ghost btn-sm">Перейти</button>
+                    </form>
+                )}
+                <select className="form-input tbl-group-op" aria-label="Плотность строк" value={density} onChange={e => { setDensity(e.target.value); saveDensity(e.target.value); }}>
+                    {Object.entries(DENSITIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                <button type="button" className="btn btn-ghost btn-sm" aria-pressed={fullscreen} title="Alt + F" onClick={() => setFullscreen(f => !f)}>
+                    {fullscreen ? "Свернуть" : "Во весь экран"}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showKeys} onClick={() => setShowKeys(v => !v)}>Клавиши</button>
+            </div>
+            {showKeys && (
+                <ul className="tbl-keys">
+                    {HOTKEYS.map(([keysText, action]) => <li key={keysText}><kbd>{keysText}</kbd> — {action}</li>)}
+                </ul>
+            )}
             <div className="tbl-toolbar">
                 {mode !== MODES.report && (
                     <input
-                        type="search" className="form-input tbl-search" placeholder="Поиск по таблице" aria-label="Поиск по таблице"
+                        ref={searchRef} type="search" className="form-input tbl-search" placeholder="Поиск по таблице" aria-label="Поиск по таблице"
                         maxLength={100} value={search} onChange={e => setSearch(e.target.value)}
                     />
                 )}
@@ -818,6 +873,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     onPasteText={(rect, text) => startBulk(rect, parseClipboard(text))}
                     onClearRange={rect => startBulk(rect, clearMatrix(rect), "очистка диапазона")}
                     onFillDown={rect => startBulk(rect, fillDownMatrix({ columns, items: data.items, rect }), "заполнение вниз")}
+                    jump={jump && jump.page === data.page ? jump : null}
                     onUndo={() => applyHistory("undo")} onRedo={() => applyHistory("redo")} rules={[...rules, ...shared.rules]}
                     layout={layout} onResizeColumn={resizeColumn} onResetWidth={resetWidth}
                     totals={totals} aggregate={layout.aggregate} columnAggs={columnAggs} onSetColumnAggregate={setColumnAggregate}
@@ -844,7 +900,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 <RulesModal
                     columns={meta.columns} rules={rules} onClose={() => setShowRules(false)}
                     onChange={next => { setRules(next); saveRules(source, next); }}
-                    shared={shared.rules} canShare={shared.can_edit} onShare={saveShared}
+                    shared={shared.rules} canShare={shared.can_edit} onShare={saveShared} items={data.items} fills={data.fills}
                 />
             )}
             {rowForm && (

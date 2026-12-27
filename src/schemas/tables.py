@@ -311,6 +311,9 @@ class CellHistory(BaseModel):
     truncated: bool = Field(False, description="Показаны не все изменения: есть более старые")
 
 
+RuleColor = Literal["yellow", "green", "blue", "red", "orange", "purple", "gray"]
+
+
 class TableRule(BaseModel):
     """Правило условного форматирования. Смысл `op` — в интерфейсе (conditional.js)."""
 
@@ -322,7 +325,16 @@ class TableRule(BaseModel):
     ]  # fmt: skip
     value: Optional[Union[float, str]] = None
     value2: Optional[float] = None
-    color: Literal["yellow", "green", "blue", "red", "orange", "purple", "gray"]
+    color: Optional[RuleColor] = None  # фон
+    textColor: Optional[RuleColor] = None  # noqa: N815 — имя как в интерфейсе
+    bold: bool = False
+    target: Literal["cell", "row"] = "cell"
+
+    @model_validator(mode="after")
+    def _has_style(self):
+        if not (self.color or self.textColor or self.bold):
+            raise ValueError("У правила нет оформления: задайте фон, цвет текста или жирный шрифт")
+        return self
 
     @field_validator("value")
     @classmethod

@@ -45,7 +45,7 @@ export function DuplicatesModal({ token, tableId, columns, onClose, onShow }) {
                         {report.groups.map(g => (
                             <li key={g.row_ids[0]} className="tbl-rule">
                                 <span className="tbl-rule-text">
-                                    {report.columns.map(k => `${label(k)}: ${g.values[k] ?? "пусто"}`).join(" · ")} — строки № {g.row_ids.join(", ")}
+                                    {report.columns.map(k => `${label(k)}: ${g.labels?.[k] ?? g.values[k] ?? "пусто"}`).join(" · ")} — строки № {g.row_ids.join(", ")}
                                 </span>
                                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onShow(g.row_ids.slice(0, MAX_SHOWN_ROWS)); onClose(); }}>
                                     Показать

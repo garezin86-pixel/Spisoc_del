@@ -4,7 +4,7 @@ import { linkHref } from "./columnKinds";
 import { cellKey, editorKind, moveSelection, selectionAfterCommit } from "./cellEdit";
 import { toClipboardText } from "./clipboard";
 import { inRect, rangeToMatrix, rectCells, selectionRect } from "./paste";
-import { conditionalColor, groupRules, todayNumber } from "./conditional";
+import { rowStyler, todayNumber } from "./conditional";
 import { ColumnMenu } from "./ColumnMenu";
 import { aggregateFor } from "./columnAggregates";
 import { aggregateOfItem, buildMenuItems } from "./columnMenuItems";
@@ -42,7 +42,7 @@ export function DataGrid({
     editable = () => false, onEdit = () => ({ ok: true }), cellErrors = {}, pending = {}, users = [], usersById = {},
     onEditingChange, onDeleteRow, onDuplicateRow, onOpenRow, onPasteText, onClearRange, onFillDown,
     layout = null, onResizeColumn, onResetWidth, totals = null, aggregate = "sum", fills = {}, canFill = false, onFill,
-    onUndo, onRedo, rules = [],
+    onUndo, onRedo, rules = [], jump = null,
     columnAggs = {}, onSetColumnAggregate, onSetSort, onHideColumn, onToggleFreeze, onMoveColumn, onReorderColumns, onFilterColumn,
     onShowHistory,
 }) {
@@ -57,6 +57,12 @@ export function DataGrid({
     const rect = sel ? selectionRect(sel, end) : null;
     const multi = rect !== null && rectCells(rect) > 1;
     const selectCell = next => { setSelected(next); setExtent(null); };
+    // переход по номеру: `jump` — { index, n }; n меняется при каждом переходе
+    useEffect(() => {
+        if (!jump || jump.index >= items.length) return;
+        selectCell({ r: jump.index, c: 0 });
+        wrapRef.current?.focus({ preventScroll: true });
+    }, [jump?.n, items]); // eslint-disable-line react-hooks/exhaustive-deps
     const [cellMenu, setCellMenu] = useState(null); // { rowId, key, x, y } — меню ячейки
     const openCellMenu = (r, ci, x, y) => {
         const row = items[r];
@@ -108,8 +114,7 @@ export function DataGrid({
         else if (id === "reset-width") onResetWidth?.(key);
         menu.trigger?.focus?.();
     };
-    const rulesByColumn = useMemo(() => groupRules(rules), [rules]);
-    const today = todayNumber();
+    const styleRow = useMemo(() => rowStyler(rules, columns, todayNumber()), [rules, columns]);
     const sized = !!layout && Object.keys(layout.widths).length > 0;
     const frozen = !!layout?.freeze;
     const widthOf = c => layout?.widths[c.key] ?? DEFAULT_COL_WIDTH;
@@ -186,9 +191,12 @@ export function DataGrid({
             selectCell(moveSelection(sel, e.key, rowCount, colCount));
         } else if (e.key === "Escape" && end) {
             setExtent(null);
-        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && multi && rect.r1 > rect.r0 && onFillDown) {
+        } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyD") {
+            // по физической клавише (и в русской раскладке) и всегда с отменой: иначе браузер предложит закладку
             e.preventDefault();
-            onFillDown(rect);
+            if (!onFillDown) return;
+            if (rect.r1 > rect.r0) onFillDown(rect);
+            else if (rect.r0 > 0) onFillDown({ ...rect, r0: rect.r0 - 1 }); // одна строка — взять значения сверху
         } else if ((e.key === "Delete" || e.key === "Backspace") && multi && onClearRange) {
             e.preventDefault();
             onClearRange(rect);
@@ -222,9 +230,12 @@ export function DataGrid({
         wrapRef.current?.focus();
     };
 
-    // Буфер обмена: события copy и paste приходят на сетку, когда она в фокусе и не открыт редактор ячейки
+    // Буфер обмена. Браузер присылает copy/paste не на элемент в фокусе, а туда, где стоит курсор выделения (обычно
+    // это ячейка, по которой щёлкнули, а бывает и вовсе вне таблицы), поэтому слушаем документ и смотрим на фокус.
     const onCopy = e => {
-        if (editing || e.target !== e.currentTarget || !rect) return;
+        if (editing || document.activeElement !== wrapRef.current || !rect) return;
+        // выделенный мышью кусок текста внутри одной ячейки копируется как обычно
+        if (!multi && String(window.getSelection?.() ?? "")) return;
         e.preventDefault();
         const matrix = rangeToMatrix({ columns, items, rect });
         const withHeaders = copyWithHeaders.current;
@@ -233,11 +244,23 @@ export function DataGrid({
         e.clipboardData.setData("text/plain", toClipboardText(matrix));
     };
     const onPaste = e => {
-        if (editing || e.target !== e.currentTarget || !rect || !onPasteText) return;
+        if (editing || document.activeElement !== wrapRef.current || !rect || !onPasteText) return;
         e.preventDefault();
         const text = e.clipboardData.getData("text/plain");
         if (text) onPasteText(rect, text);
     };
+    const clipboardRef = useRef(null);
+    clipboardRef.current = { onCopy, onPaste }; // всегда свежее выделение без переподписки
+    useEffect(() => {
+        const copy = e => clipboardRef.current.onCopy(e);
+        const paste = e => clipboardRef.current.onPaste(e);
+        document.addEventListener("copy", copy);
+        document.addEventListener("paste", paste);
+        return () => {
+            document.removeEventListener("copy", copy);
+            document.removeEventListener("paste", paste);
+        };
+    }, []);
 
     return (
         <>
@@ -256,7 +279,7 @@ export function DataGrid({
         )}
         <div
             ref={wrapRef} className={`tbl-wrap${loading ? " is-loading" : ""}`} aria-busy={loading}
-            tabIndex={0} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} aria-label="Таблица: стрелки перемещают, Enter правит"
+            tabIndex={0} onKeyDown={onKeyDown} aria-label="Таблица: стрелки перемещают, Enter правит"
             onContextMenu={onShowHistory ? e => {
                 // Клавиша меню / Shift+F10 даёт событие на самой таблице: открываем меню у выделенной ячейки
                 if (e.defaultPrevented || e.target !== e.currentTarget || !sel) return;
@@ -337,7 +360,9 @@ export function DataGrid({
                     </tr>
                 </thead>
                 <tbody>
-                    {items.map((row, r) => (
+                    {items.map((row, r) => {
+                        const styleOf = styleRow(row);
+                        return (
                         <tr key={row._id}>
                             {columns.map((c, ci) => {
                                 const value = row[c.key];
@@ -345,12 +370,13 @@ export function DataGrid({
                                 const key = cellKey(row._id, c.key);
                                 const isSelected = sel?.r === r && sel?.c === ci;
                                 const isEditing = editing?.r === r && editing?.c === ci;
+                                const look = styleOf(c);
                                 const classes = [
                                     c.type === "number" ? "tbl-num" : "", c.linked ? "tbl-linked" : "", editable(c) ? "tbl-editable" : "",
                                     isSelected ? "tbl-selected" : "", multi && inRect(rect, r, ci) ? "tbl-range" : "",
                                     isEditing ? "tbl-editing" : "",
                                     cellErrors[key] ? "tbl-cell-error" : "", pending[key] ? "tbl-pending" : "",
-                                    fillClass(fills?.[String(row._id)]?.[c.key] ?? conditionalColor(rulesByColumn[c.key], row[c.key], c, today)), frozen && ci === 0 ? "tbl-frozen" : "",
+                                    fillClass(fills?.[String(row._id)]?.[c.key] ?? look.color), look.textColor ? `tbl-text-${look.textColor}` : "", look.bold ? "tbl-bold" : "", frozen && ci === 0 ? "tbl-frozen" : "",
                                 ].filter(Boolean).join(" ");
                                 return (
                                     <td
@@ -390,7 +416,8 @@ export function DataGrid({
                                 </td>
                             )}
                         </tr>
-                    ))}
+                    );
+                        })}
                 </tbody>
                 {totals && (
                     <tfoot>

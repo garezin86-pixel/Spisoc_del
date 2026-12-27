@@ -141,11 +141,24 @@ class UserCustomTableRowService:
                 return float(value)
             return value.isoformat() if isinstance(value, date) else value
 
+        shown_ids = repeated[:MAX_DUPLICATE_GROUPS]
+        names: dict[str, dict[int, str]] = {}
+        for key in keys:
+            data_type = columns[key].data_type
+            if data_type in LINK_COLUMN_TYPES:
+                wanted = {by_row[ids[0]][key] for ids in shown_ids if by_row[ids[0]].get(key) is not None}
+                names[key] = await self.row_repo.link_names(data_type, wanted)
         return DuplicatesReport(
             columns=keys,
             groups=[
-                DuplicateGroup(values={k: shown(by_row[ids[0]].get(k)) for k in keys}, row_ids=ids)
-                for ids in repeated[:MAX_DUPLICATE_GROUPS]
+                DuplicateGroup(
+                    values={k: shown(by_row[ids[0]].get(k)) for k in keys},
+                    labels={
+                        k: found[by_row[ids[0]][k]] for k, found in names.items() if by_row[ids[0]].get(k) in found
+                    },
+                    row_ids=ids,
+                )
+                for ids in shown_ids
             ],
             total_groups=len(repeated),
             total_rows=sum(len(ids) for ids in repeated),

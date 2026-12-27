@@ -6,6 +6,7 @@ import { FILL_PALETTE } from "./layout";
 export const MAX_RULES = 20;
 const KEY_PREFIX = "spisoc_tables_rules:";
 const COLORS = new Set(FILL_PALETTE.map(p => p.key));
+const hasStyle = r => COLORS.has(r.color) || COLORS.has(r.textColor) || r.bold === true;
 
 const EMPTY_OPS = [{ key: "empty", label: "пусто" }, { key: "notempty", label: "не пусто" }];
 const OPS_BY_TYPE = {
@@ -117,14 +118,49 @@ export function conditionalColor(columnRules, value, column, today) {
     return null;
 }
 
+/** Оформление ячеек по правилам: { color, textColor, bold }. Для колонки действует первое подходящее правило
+ *  «ячейка», для строки — первое подходящее «вся строка»; свойства ячейки сильнее свойств строки. */
+export function rowStyler(rules, columns, today) {
+    const byKey = new Map(columns.map(c => [c.key, c]));
+    const cellRules = groupRules((rules ?? []).filter(r => r.target !== "row"));
+    const rowRules = (rules ?? []).filter(r => r.target === "row");
+    return row => {
+        // правило по скрытой колонке для строки не действует: её значения в выборке нет
+        const whole = rowRules.find(r => byKey.has(r.column) && matches(r, row[r.column], byKey.get(r.column), today));
+        return column => {
+            const own = cellRules[column.key]?.find(r => matches(r, row[column.key], column, today));
+            return {
+                color: own?.color ?? whole?.color ?? null,
+                textColor: own?.textColor ?? whole?.textColor ?? null,
+                bold: Boolean(own?.bold || whole?.bold),
+            };
+        };
+    };
+}
+
+/** Сколько строк страницы подходит под правило и у скольких из них фон закрыт ручной заливкой. null — колонки нет. */
+export function ruleCoverage(rule, columns, items, fills, today) {
+    const column = columns.find(c => c.key === rule.column);
+    if (!column) return null;
+    const found = items.filter(row => matches(rule, row[rule.column], column, today));
+    const painted = rule.color ? found.filter(row => fills?.[String(row._id)]?.[rule.column]).length : 0;
+    return { found: found.length, painted };
+}
+
 /** Проверка правила из формы. Возвращает { ok: true, rule } или { ok: false, error }. */
 export function normalizeRule(raw, columns) {
     const column = columns.find(c => c.key === raw?.column);
     if (!column) return { ok: false, error: "Выберите колонку" };
     const op = findOp(column.type, raw.op);
     if (!op) return { ok: false, error: "Это условие не подходит к колонке" };
-    if (!COLORS.has(raw.color)) return { ok: false, error: "Выберите цвет" };
-    const rule = { id: String(raw.id ?? `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`), column: column.key, op: op.key, color: raw.color };
+    if ((raw.color && !COLORS.has(raw.color)) || (raw.textColor && !COLORS.has(raw.textColor)) || !hasStyle(raw)) {
+        return { ok: false, error: "Выберите цвет" };
+    }
+    const rule = { id: String(raw.id ?? `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`), column: column.key, op: op.key };
+    if (raw.color) rule.color = raw.color;
+    if (raw.textColor) rule.textColor = raw.textColor;
+    if (raw.bold) rule.bold = true;
+    if (raw.target === "row") rule.target = "row";
     if (op.input === "number") {
         if (toNumber(raw.value) === null) return { ok: false, error: "Введите число" };
         rule.value = toNumber(raw.value);
@@ -149,13 +185,17 @@ export function describeRule(rule, columns) {
     const column = columns.find(c => c.key === rule.column);
     const label = column?.label ?? rule.column;
     const op = column ? findOp(column.type, rule.op) : null;
-    const color = FILL_PALETTE.find(p => p.key === rule.color)?.label ?? rule.color;
+    const name = key => (FILL_PALETTE.find(p => p.key === key)?.label ?? key).toLowerCase();
+    const style = [
+        rule.color && name(rule.color), rule.textColor && `${name(rule.textColor)} текст`, rule.bold && "жирный",
+        rule.target === "row" && "вся строка",
+    ].filter(Boolean).join(", ");
     let cond = op?.label ?? rule.op;
     if (rule.op === "between") cond = `между ${rule.value} и ${rule.value2}`;
     else if (rule.op === "within") cond = `в ближайшие ${rule.value} дн.`;
     else if (rule.op === "before" || rule.op === "after") cond = `${op.label.replace("даты", "")}${String(rule.value).split("-").reverse().join(".")}`;
     else if (rule.value !== undefined) cond = `${cond} ${rule.value}`;
-    return `${label}: ${cond} → ${color.toLowerCase()}`;
+    return `${label}: ${cond} → ${style}`;
 }
 
 // ─── Хранение в браузере ──────────────────────────────────────────────────────
@@ -173,7 +213,7 @@ export function loadRules(source, storage = browserStorage()) {
         const raw = JSON.parse(storage?.getItem(KEY_PREFIX + source) ?? "[]");
         if (!Array.isArray(raw)) return [];
         return raw
-            .filter(r => r && typeof r.column === "string" && typeof r.op === "string" && COLORS.has(r.color))
+            .filter(r => r && typeof r.column === "string" && typeof r.op === "string" && hasStyle(r))
             .slice(0, MAX_RULES);
     } catch {
         return [];

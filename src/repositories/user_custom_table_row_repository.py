@@ -4,6 +4,9 @@ from collections.abc import Sequence
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models.client import ClientModel
+from src.models.deal import DealModel
+from src.models.user import UserModel
 from src.models.user_custom_table import (
     UserCustomTableCellModel,
     UserCustomTableColumnModel,
@@ -125,6 +128,20 @@ class UserCustomTableRowRepository:
         filled = select(cell.row_id).where(cell.column_id == column_id, getattr(cell, value_attr).isnot(None))
         query = select(row).where(row.table_id == table_id, row.not_deleted_filter(), row.id.not_in(filled))
         return list((await self.session.execute(query.order_by(row.id))).scalars().all())
+
+    async def link_names(self, data_type: str, ids: set[int]) -> dict[int, str]:
+        """Названия связанных записей: клиент, сделка, пользователь. Удалённые клиенты и сделки не называются."""
+        if not ids:
+            return {}
+        if data_type == "client":
+            query = select(ClientModel.id, ClientModel.name).where(
+                ClientModel.id.in_(ids), ClientModel.not_deleted_filter()
+            )
+        elif data_type == "deal":
+            query = select(DealModel.id, DealModel.title).where(DealModel.id.in_(ids), DealModel.not_deleted_filter())
+        else:
+            query = select(UserModel.id, UserModel.username).where(UserModel.id.in_(ids))
+        return {found: name for found, name in (await self.session.execute(query)).all()}
 
     async def list_cells(self, row_ids: Sequence[int]) -> list[UserCustomTableCellModel]:
         if not row_ids:

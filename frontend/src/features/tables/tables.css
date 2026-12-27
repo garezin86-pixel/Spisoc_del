@@ -279,3 +279,27 @@
 .tbl-history-old { text-decoration: line-through; opacity: 0.7; }
 .tbl-history-more { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text-muted); font-size: 0.85rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Оформление по правилам: цвет текста и жирный */
+:root { --text-yellow: #fde047; --text-green: #4ade80; --text-blue: #93c5fd; --text-red: #fca5a5; --text-orange: #fdba74; --text-purple: #d8b4fe; --text-gray: #94a3b8; }
+[data-theme="light"] { --text-yellow: #a16207; --text-green: #15803d; --text-blue: #1d4ed8; --text-red: #b91c1c; --text-orange: #c2410c; --text-purple: #7e22ce; --text-gray: #64748b; }
+.tbl-grid tbody tr td.tbl-text-yellow { color: var(--text-yellow); }
+.tbl-grid tbody tr td.tbl-text-green { color: var(--text-green); }
+.tbl-grid tbody tr td.tbl-text-blue { color: var(--text-blue); }
+.tbl-grid tbody tr td.tbl-text-red { color: var(--text-red); }
+.tbl-grid tbody tr td.tbl-text-orange { color: var(--text-orange); }
+.tbl-grid tbody tr td.tbl-text-purple { color: var(--text-purple); }
+.tbl-grid tbody tr td.tbl-text-gray { color: var(--text-gray); }
+.tbl-grid tbody tr td.tbl-bold { font-weight: 700; }
+/* прочерк пустой ячейки тоже берёт цвет текста из правила */
+.tbl-grid tbody tr td[class*="tbl-text-"] .tbl-empty { color: inherit; }
+
+/* Плотность строк, полный экран, переход к строке */
+.tbl-density-compact .tbl-grid td, .tbl-density-compact .tbl-grid th { padding-top: 3px; padding-bottom: 3px; }
+.tbl-density-comfortable .tbl-grid td, .tbl-density-comfortable .tbl-grid th { padding-top: 14px; padding-bottom: 14px; }
+.tbl-view.is-fullscreen { position: fixed; inset: 0; z-index: 90; overflow: auto; background: var(--bg, var(--surface)); padding: 12px; padding-top: max(12px, env(safe-area-inset-top, 0px)); }
+.tbl-screenbar { flex-wrap: wrap; justify-content: flex-end; }
+.tbl-goto { width: 130px; }
+/* ссылки в ячейках читаются на любой заливке и в обеих темах */
+.tbl-grid td a { color: inherit; text-decoration: underline; }
+.tbl-keys { margin: 0; padding-left: 18px; font-size: 0.85rem; columns: 2 260px; }

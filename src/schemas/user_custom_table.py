@@ -413,6 +413,7 @@ class ColumnConvertReport(BaseModel):
 
 class DuplicateGroup(BaseModel):
     values: dict[str, Any] = Field(..., description="Значения выбранных колонок (как в первой строке группы)")
+    labels: dict[str, str] = Field(default_factory=dict, description="Названия для колонок-связей")
     row_ids: list[int]
 
 
