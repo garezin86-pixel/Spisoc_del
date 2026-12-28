@@ -29,6 +29,7 @@ from src.models.user import UserModel
 from src.models.user_custom_table import (
     UserCustomTableCellModel,
     UserCustomTableColumnModel,
+    UserCustomTableLinkModel,
     UserCustomTableMemberModel,
     UserCustomTableModel,
     UserCustomTableRowModel,
@@ -71,6 +72,7 @@ __all__ = [
     "DealModel",
     "UserCustomTableModel",
     "UserCustomTableColumnModel",
+    "UserCustomTableLinkModel",
     "UserCustomTableRowModel",
     "UserTableEventModel",
     "UserCustomTableCellModel",

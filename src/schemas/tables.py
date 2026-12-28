@@ -14,7 +14,9 @@ FilterOp = Literal[
     "eq", "ne", "contains", "starts_with", "ends_with", "gt", "gte", "lt", "lte", "between",
     "today", "this_week", "this_month", "in", "not_in", "is_null", "not_null",
 ]  # fmt: skip
-ColumnType = Literal["text", "number", "date", "datetime", "select", "multiselect", "user", "client", "deal", "boolean"]
+ColumnType = Literal[
+    "text", "number", "date", "datetime", "select", "multiselect", "user", "client", "deal", "boolean", "relation"
+]
 
 
 class TableFilter(BaseModel):
@@ -70,6 +72,7 @@ class ColumnSchema(BaseModel):
     required: bool = False
     format: Optional[str] = Field(None, description="long_text, money, percent, email, phone, url")
     currency: Optional[str] = None
+    relation_table_id: Optional[int] = Field(None, description="У связи: id целевой своей таблицы")
     groupable: bool = Field(False, description="По колонке можно строить сводку (`/report`)")
 
 

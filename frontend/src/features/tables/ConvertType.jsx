@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CURRENCIES } from "./columnKinds";
 import { COLUMN_TYPES, parseOptions } from "./userTables";
 
-const FIXED = ["client", "deal", "user", "formula"]; // связи и формулы не преобразуются
+const FIXED = ["client", "deal", "user", "formula", "relation", "lookup"]; // связи и формулы не преобразуются
 
 // Смена типа колонки в два шага: «Проверить» ничего не меняет и показывает, что не преобразуется.
 export function ConvertType({ column, busy, onConvert }) {

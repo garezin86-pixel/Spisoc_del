@@ -275,3 +275,13 @@ export const createFromSelection = (token, body) => post(token, "/from-selection
 export const copyUserTable = (token, tableId, body) => post(token, `/${tableId}/copy`, body);
 export const setTableArchived = (token, tableId, archived) => post(token, `/${tableId}/${archived ? "archive" : "unarchive"}`);
 export const getTableJournal = (token, tableId) => apiRequest({ path: `${UCT}/${tableId}/journal`, token });
+
+// ─── Связи между своими таблицами ────────────────────────────────────────────
+export function getRelationOptions(token, tableId, columnId, search = "") {
+    const query = search ? `?${new URLSearchParams({ search })}` : "";
+    return apiRequest({ path: `/user-custom-tables/${tableId}/columns/${columnId}/options${query}`, token });
+}
+
+export function getRowLinks(token, tableId, rowId) {
+    return apiRequest({ path: `/user-custom-tables/${tableId}/rows/${rowId}/links`, token });
+}

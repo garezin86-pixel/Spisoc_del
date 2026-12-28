@@ -10,6 +10,7 @@ import {
     DEFAULT_TYPES, REQUIRED_TYPES, UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
     validateTableName,
 } from "./userTables";
+import { AddRelationColumn } from "./AddRelationColumn";
 import { FormulaInput } from "./FormulaInput";
 import { CURRENCIES, LENGTH_TYPES, NUMERIC_TYPES, OPTION_TYPES } from "./columnKinds";
 import { ConvertType } from "./ConvertType";
@@ -309,6 +310,7 @@ function ColumnsTab({ table, busy, run, setError, token, onSaved }) {
                     }}
                 />
             ))}
+            <AddRelationColumn token={token} table={table} columns={columns} disabled={busy} onAdded={onSaved} />
             <div className="form-label" style={{ marginTop: 14 }}>Добавить колонки</div>
             <ColumnsEditor
                 drafts={drafts} onChange={setDrafts} disabled={busy} types={COLUMN_TYPES_WITH_FORMULA}

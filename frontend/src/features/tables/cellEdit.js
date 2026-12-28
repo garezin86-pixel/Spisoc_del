@@ -24,6 +24,7 @@ export function editorKind(column) {
         case "deal": return "id";
         case "text": return column.format === "long_text" ? "textarea" : "text";
         case "multiselect": return "multiselect";
+        case "relation": return "relation";
         case "datetime": return column.editable ? "datetime" : null;
         default: return null;
     }
@@ -42,8 +43,8 @@ export function isCellEditable(column, { canManage = false, canEditRows = true }
 
 /** Начальный текст в редакторе: числа с запятой, пусто — пустая строка. */
 export function cellDraft(value, column) {
-    if (value === null || value === undefined) return column.type === "multiselect" ? [] : "";
-    if (column.type === "multiselect") return Array.isArray(value) ? value : [];
+    if (value === null || value === undefined) return column.type === "multiselect" || column.type === "relation" ? [] : "";
+    if (column.type === "multiselect" || column.type === "relation") return Array.isArray(value) ? value : [];
     if (column.type === "number") return String(value).replace(".", ",");
     if (column.type === "datetime") return localInput(String(value));
     return String(value);
@@ -62,6 +63,13 @@ export function parseCellInput(column, raw) {
         if (parts.some(v => !options.includes(v))) return { ok: false, error: "Выберите значения из списка" };
         const chosen = options.filter(o => parts.includes(o));
         return { ok: true, value: chosen.length ? chosen : null };
+    }
+    if (kind === "relation") {
+        // номера записей: из окна выбора — массивом, из вставки — «3, 7»
+        const parts = (Array.isArray(raw) ? raw : String(raw ?? "").split(/[,;]/)).map(v => String(v).trim()).filter(Boolean);
+        if (parts.some(v => !/^[1-9]\d*$/.test(v))) return { ok: false, error: "Нужны номера записей" };
+        const ids = [...new Set(parts.map(Number))];
+        return { ok: true, value: ids.length ? ids : null };
     }
     const text = String(raw ?? "").trim();
     if (kind === "number") {

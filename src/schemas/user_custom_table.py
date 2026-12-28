@@ -26,6 +26,8 @@ UserTableColumnTypeName = Literal[
     "deal",
     "user",
     "formula",
+    "relation",
+    "lookup",
     "long_text",
     "money",
     "percent",
@@ -47,7 +49,12 @@ _LIMIT = 10**14 - 1
 Currency = Literal["UAH", "USD", "EUR"]
 
 
-REQUIRED_COLUMN_TYPES = (*UNIQUE_COLUMN_TYPES, "long_text", "multiselect")  # у флажка пустое = «нет», формулу не вводят
+REQUIRED_COLUMN_TYPES = (
+    *UNIQUE_COLUMN_TYPES,
+    "long_text",
+    "multiselect",
+    "relation",
+)  # у флажка пустое = «нет», формулу не вводят
 DEFAULT_COLUMN_TYPES = ("select", "boolean", "date", *NUMERIC_TYPES, *TEXT_TYPES)
 
 
@@ -81,6 +88,22 @@ def check_column_rules(
             raise ValueError(f"Длина не больше {limit}")
 
 
+class RelationConfig(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    table_id: int = Field(..., ge=1, description="Своя таблица, на записи которой ссылаемся")
+    label_column_id: Optional[int] = Field(None, description="Текстовая колонка-название; по умолчанию первая")
+    multiple: bool = False
+
+
+class LookupConfig(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    relation_column_id: int = Field(..., ge=1, description="Колонка-связь этой таблицы")
+    function: Literal["value", "count", "sum", "avg", "min", "max"]
+    target_column_id: Optional[int] = Field(None, description="Колонка целевой таблицы; для count не нужна")
+
+
 class UserTableColumnCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     data_type: UserTableColumnTypeName = Field(
@@ -107,6 +130,8 @@ class UserTableColumnCreate(BaseModel):
     max_length: Optional[int] = Field(None, ge=1, le=10000, description="Только для text и long_text")
     currency: Optional[Currency] = Field(None, description="Только для money; по умолчанию UAH")
     check_mode: Literal["block", "warn"] = "block"
+    relation: Optional[RelationConfig] = None
+    lookup: Optional[LookupConfig] = None
 
     @field_validator("default_value", "description")
     @classmethod
@@ -120,6 +145,10 @@ class UserTableColumnCreate(BaseModel):
 
     @model_validator(mode="after")
     def _check_options(self):
+        if (self.data_type == "relation") != (self.relation is not None):
+            raise ValueError("Настройки связи задаются только для колонки типа relation")
+        if (self.data_type == "lookup") != (self.lookup is not None):
+            raise ValueError("Настройки задаются только для колонки типа lookup")
         check_column_rules(
             self.data_type,
             self.is_unique,
@@ -222,6 +251,7 @@ class UserTableColumnSchema(BaseModel):
     is_required: bool = False
     default_value: Optional[str] = None
     description: Optional[str] = None
+    config: Optional[dict[str, Any]] = None
     currency: Optional[str] = None
     max_length: Optional[int] = None
     check_mode: str = "block"
@@ -497,3 +527,22 @@ class TableEventSchema(BaseModel):
     summary: str
     username: Optional[str] = None
     created_at: datetime
+
+
+class LinkedRecord(BaseModel):
+    id: int
+    label: str
+
+
+class LinkGroup(BaseModel):
+    column_name: str
+    table_id: int
+    table_name: str
+    items: list[LinkedRecord]
+
+
+class RowLinks(BaseModel):
+    """Связи строки: куда ссылается она и кто ссылается на неё (только доступные пользователю таблицы)."""
+
+    outgoing: list[LinkGroup]
+    incoming: list[LinkGroup]

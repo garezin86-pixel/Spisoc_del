@@ -46,7 +46,8 @@ export const MAX_FORMULA_LENGTH = 500; // как на сервере
 /** Типы, которые можно получить из файла (связи из файла не заполняются). */
 export const FILE_COLUMN_TYPES = COLUMN_TYPES.filter(t => ["text", "number", "date", "boolean", "select"].includes(t.value));
 
-export const typeLabel = value => COLUMN_TYPES_WITH_FORMULA.find(t => t.value === value)?.label ?? value;
+const LINK_LABELS = { relation: "Связь", lookup: "Из связанной записи" };
+export const typeLabel = value => COLUMN_TYPES_WITH_FORMULA.find(t => t.value === value)?.label ?? LINK_LABELS[value] ?? value;
 
 /** Значения списка из текста: по одному в строке или через запятую / точку с запятой; без пустых и повторов. */
 export function parseOptions(text) {
@@ -259,7 +260,7 @@ export function moveColumnRequests(columns, columnId, delta) {
 
 // ─── Проверка данных колонки: запрет повторов и диапазон ──────────────────────
 export const UNIQUE_TYPES = ["text", "number", "date", "select", "client", "deal", "user", "money", "percent", "datetime", "email", "phone", "url"];
-export const REQUIRED_TYPES = [...UNIQUE_TYPES, "long_text", "multiselect"];
+export const REQUIRED_TYPES = [...UNIQUE_TYPES, "long_text", "multiselect", "relation"];
 
 export const rulesDraft = column => ({
     unique: Boolean(column.is_unique),

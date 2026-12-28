@@ -54,6 +54,8 @@ def _typed(column_type: str, value: Any) -> Any:
     """Значение из JSON аудита в виде, как его отдаёт API таблиц: числа — числами (Decimal в аудите — строка)."""
     if value is None:
         return None
+    if column_type == "relation":
+        return ", ".join(f"№ {v}" for v in str(value).split("\n") if v)
     if column_type == "multiselect":
         return ", ".join(unpack_multi(value))
     if column_type in NUMERIC_TYPES and not isinstance(value, bool):

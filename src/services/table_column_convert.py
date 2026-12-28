@@ -34,7 +34,7 @@ from src.services.user_table_import_service import convert
 
 logger = structlog.get_logger()
 
-_FIXED = (*LINK_COLUMN_TYPES, "formula")
+_FIXED = (*LINK_COLUMN_TYPES, "formula", "relation", "lookup")
 
 
 def as_text(data_type: str, value: Any) -> str:

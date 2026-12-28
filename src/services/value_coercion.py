@@ -7,6 +7,7 @@
 ячейки самостоятельных таблиц (этап 4).
 """
 
+import re
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -54,6 +55,15 @@ def coerce_value(label: str, kind: str, options: Sequence[str] | None, raw: Any,
         return raw
     if isinstance(raw, bool):  # True/False не годятся ни для чего, кроме флажка
         raise HTTPException(422, f"{where}: неверный тип значения")
+    if kind == "relation":
+        items = raw if isinstance(raw, list) else [p for p in re.split(r"[,;\n]", str(raw)) if p.strip()]
+        ids: list[int] = []
+        for item in items:
+            if isinstance(item, bool) or not str(item).strip().isdigit() or int(str(item).strip()) < 1:
+                raise HTTPException(422, f"{where}: нужны номера записей")
+            ids.append(int(str(item).strip()))
+        ids = list(dict.fromkeys(ids))
+        return "\n" + "\n".join(map(str, ids)) + "\n" if ids else None
     if kind == "multiselect":
         return check_multi(raw, options, where)
     if kind in ("number", "money", "percent"):

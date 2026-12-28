@@ -12,12 +12,12 @@
 на этапе 4 и пойдёт через существующие сервисы (права проверяют они).
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Numeric, Select, case, cast, func, null, select
+from sqlalchemy import Numeric, Select, case, cast, func, literal, null, select
 from sqlalchemy.orm import aliased
 
 from src.models.client import CLIENT_STATUSES, CLIENT_TYPES, ClientModel
@@ -39,6 +39,7 @@ from src.services import table_tasks_source as tasks_source
 from src.services.column_types import ENGINE_TYPE, OPTION_TYPES, unpack_multi
 from src.services.table_formula import compile_formula
 from src.services.table_formula import display as formula_display
+from src.services.table_relations import NO_ACCESS, lookup_expr, names_expr
 
 # Типы значений, по которым группируют колонки своих полей и самостоятельных таблиц: у списка и флажка мало значений
 GROUPABLE_VALUE_TYPES = ("select", "boolean")
@@ -54,6 +55,7 @@ OPS_BY_TYPE: dict[str, tuple[str, ...]] = {
     "client": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
     "deal": ("eq", "ne", "in", "not_in", "is_null", "not_null"),
     "boolean": ("eq",),
+    "relation": ("contains", "is_null", "not_null"),
     "multiselect": ("in", "not_in", "is_null", "not_null"),
 }
 
@@ -82,6 +84,7 @@ class ColumnDef:
     required: bool = False
     format: str | None = None  # как показывать: long_text, money, percent, email, phone, url
     currency: str | None = None
+    relation_table_id: int | None = None
     decode: Callable[[Any], Any] | None = None  # хранимое значение → значение для API
     sort_expr: Any = None  # порядок сортировки, если он отличается от значения (статусы задач)
 
@@ -433,6 +436,10 @@ def parse_user_table_source_key(key: str) -> int | None:
 DELETED_LINK_LABEL = "(удалён)"
 
 
+def unpack_ids(stored: str | None) -> list[int]:
+    return [int(v) for v in (stored or "").split("\n") if v]
+
+
 def _link_label(column: UserCustomTableColumnModel, ref_expr: Any, workspace_id: int) -> Any:
     """Название записи, на которую ссылается ячейка-связь: клиент — имя, сделка — название, пользователь — логин.
 
@@ -467,7 +474,10 @@ def _link_label(column: UserCustomTableColumnModel, ref_expr: Any, workspace_id:
 
 
 def user_table_source(
-    table: UserCustomTableModel, columns: Sequence[UserCustomTableColumnModel], workspace_id: int
+    table: UserCustomTableModel,
+    columns: Sequence[UserCustomTableColumnModel],
+    workspace_id: int,
+    related: Mapping[int, Sequence[UserCustomTableColumnModel]] | None = None,
 ) -> SourceDef:
     """Источник по самостоятельной таблице: строка таблицы = строка источника, колонка таблицы = колонка `c<id>`.
 
@@ -489,7 +499,56 @@ def user_table_source(
             .scalar_subquery()
         )
 
+    related = related or {}  # колонки целевых таблиц, доступных пользователю
+    relations = {c.id: c for c in columns if c.data_type == "relation"}
     for column in columns:
+        if column.data_type == "relation":
+            target_id = int((column.config or {}).get("table_id", 0))
+            links = value_of(column)
+            targets = related.get(target_id)
+            names = (
+                case((links.is_not(None), literal(NO_ACCESS)))
+                if targets is None
+                else names_expr(column, targets, workspace_id)
+            )
+            user_columns.append(
+                ColumnDef(
+                    key=column.key,
+                    label=column.name,
+                    type="relation",
+                    expr=links,
+                    editable=targets is not None,
+                    companions=(f"{column.key}_name",),
+                    decode=unpack_ids,
+                    sort_expr=names,
+                    relation_table_id=target_id if targets is not None else None,
+                    description=column.description,
+                    required=column.is_required,
+                )
+            )
+            user_columns.append(
+                ColumnDef(
+                    key=f"{column.key}_name",
+                    label=f"{column.name} (названия)",
+                    type="text",
+                    expr=names,
+                    linked=True,
+                    description=column.description,
+                )
+            )
+            default_keys.append(column.key)
+            continue
+        if column.data_type == "lookup":
+            relation = relations.get(int((column.config or {}).get("relation_column_id", 0)))
+            target_id = int((relation.config or {}).get("table_id", 0)) if relation is not None else 0
+            kind, expr = lookup_expr(column, relation, related.get(target_id), workspace_id)
+            user_columns.append(
+                ColumnDef(
+                    key=column.key, label=column.name, type=kind, expr=expr, linked=True, description=column.description
+                )
+            )
+            default_keys.append(column.key)
+            continue
         if column.data_type == "formula":
             kind, expr = (
                 compile_formula(column, columns, value_of) if column.formula else ("number", cast(null(), Numeric))

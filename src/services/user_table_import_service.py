@@ -69,7 +69,7 @@ MAX_IMPORT_CELLS = 30_000
 INFER_SAMPLE_ROWS = 200
 IMPORT_TYPES = ("text", "number", "date", "boolean", "select")  # типы, которые заполняются из файла
 # Колонки, которые из файла не заполняются: связи (нужен id записи) и формулы (считаются сами)
-NOT_IMPORTABLE_TYPES = (*LINK_COLUMN_TYPES, "formula")
+NOT_IMPORTABLE_TYPES = (*LINK_COLUMN_TYPES, "formula", "relation", "lookup")
 
 _TRUE_WORDS = {"да", "д", "yes", "y", "true", "истина", "+", "✓", "1"}
 _FALSE_WORDS = {"нет", "н", "no", "n", "false", "ложь", "-", "0"}
@@ -495,6 +495,8 @@ class UserTableImportService:
                 raise HTTPException(
                     422, f"Колонка «{column.name}» вычисляется по формуле: из файла её заполнить нельзя"
                 )
+            if column.data_type in ("relation", "lookup"):
+                raise HTTPException(422, f"Колонка «{column.name}»: связи из файла заполнить нельзя")
             if column.data_type in LINK_COLUMN_TYPES:
                 raise HTTPException(422, f"Колонку-связь «{column.name}» из файла заполнить нельзя")
             if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(header):

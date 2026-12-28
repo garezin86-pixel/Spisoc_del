@@ -12,7 +12,7 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 from sqlalchemy import (
     JSON,
@@ -24,12 +24,15 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Table,
     Text,
     UniqueConstraint,
+    event,
     false,
+    inspect,
     true,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from src.db import Base
 from src.models.audit import AuditMixin, SoftDeleteMixin
@@ -61,6 +64,8 @@ class UserTableColumnType(str, Enum):
     email = "email"
     phone = "phone"
     url = "url"
+    relation = "relation"  # связь с записями другой своей таблицы
+    lookup = "lookup"  # значение или итог из связанных записей
     # Вычисляемая колонка: значение считается из формулы по числовым колонкам строки и нигде не хранится
     formula = "formula"
 
@@ -73,7 +78,7 @@ CELL_VALUE_COLUMN_BY_TYPE: dict[str, str] = (
     | {t: "value_ref" for t in LINK_COLUMN_TYPES}
     | {t: "value_text" for t in ("long_text", "email", "phone", "url", "multiselect")}
     | {t: "value_number" for t in ("money", "percent")}
-    | {"datetime": "value_datetime"}
+    | {"datetime": "value_datetime", "relation": "value_links"}
 )
 
 
@@ -145,6 +150,8 @@ class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     max_length: Mapped[Optional[int]] = mapped_column(nullable=True)
     # "block" — нарушение диапазона, длины и повторов не сохраняется; "warn" — сохраняется с предупреждением
     currency: Mapped[Optional[str]] = mapped_column(String(3), nullable=True)  # только у money
+    # relation: {table_id, label_column_id, multiple}; lookup: {relation_column_id, function, target_column_id}
+    config: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON(none_as_null=True), nullable=True)
     check_mode: Mapped[str] = mapped_column(String(5), nullable=False, default="block", server_default="block")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
@@ -200,6 +207,8 @@ class UserCustomTableCellModel(AuditMixin, TenantMixin, Base):
 
     value_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # текстовые типы и списки
     value_datetime: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # id связанных строк «\n12\n15\n»; таблица links с индексами строится из этой колонки (см. ниже)
+    value_links: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     value_number: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
     value_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     value_bool: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
@@ -245,6 +254,8 @@ class UserCustomTableCellModel(AuditMixin, TenantMixin, Base):
             return raw.isoformat()
         if data_type == "multiselect":
             return [v for v in raw.split("\n") if v]
+        if data_type == "relation":
+            return [int(v) for v in raw.split("\n") if v]
         return raw
 
     def __str__(self):
@@ -277,3 +288,39 @@ class UserCustomTableMemberModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
 
     def __str__(self):
         return f"member {self.user_id} of table {self.table_id}"
+
+
+class UserCustomTableLinkModel(TenantMixin, Base):
+    """Связь строки с записью другой своей таблицы. Только производная от `value_links` ячейки: для обратных связей
+    и сумм по связанным нужны индексы, а не поиск по строке."""
+
+    __tablename__ = "user_custom_table_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    column_id: Mapped[int] = mapped_column(
+        ForeignKey("user_custom_table_columns.id", ondelete="CASCADE"), nullable=False
+    )
+    row_id: Mapped[int] = mapped_column(ForeignKey("user_custom_table_rows.id", ondelete="CASCADE"), nullable=False)
+    target_row_id: Mapped[int] = mapped_column(
+        ForeignKey("user_custom_table_rows.id", ondelete="CASCADE"), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_user_custom_table_links_row", "row_id", "column_id"),
+        Index("ix_user_custom_table_links_target", "target_row_id"),
+    )
+
+
+@event.listens_for(Session, "after_flush")
+def _sync_links(session: Session, _context: Any) -> None:
+    """Любая запись ячейки (правка, вставка, копия, отмена) пересобирает её связи в той же транзакции."""
+    table = cast(Table, UserCustomTableLinkModel.__table__)
+    for cell in (*session.new, *session.dirty):
+        if not isinstance(cell, UserCustomTableCellModel) or not inspect(cell).attrs.value_links.history.has_changes():
+            continue
+        connection = session.connection()
+        connection.execute(table.delete().where(table.c.row_id == cell.row_id, table.c.column_id == cell.column_id))
+        targets = [int(v) for v in (cell.value_links or "").split("\n") if v]
+        if targets:
+            owner = {"workspace_id": cell.workspace_id, "row_id": cell.row_id, "column_id": cell.column_id}
+            connection.execute(table.insert(), [{**owner, "target_row_id": target} for target in targets])

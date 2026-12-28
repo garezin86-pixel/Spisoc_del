@@ -11,6 +11,7 @@
 """
 
 import math
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -109,7 +110,8 @@ class TableQueryService:
             if table is None or not can_view_table(table, current_user, member_can_edit):
                 raise HTTPException(404, "Источник таблицы не найден")
             columns = await self.repo.list_user_columns(table_id)
-            source = user_table_source(table, columns, current_user.workspace_id)
+            related = await self._related_columns(columns, current_user)
+            source = user_table_source(table, columns, current_user.workspace_id, related)
             return source, {c.key: c for c in source.columns}
         static = SOURCES.get(source_key)
         if static is None:
@@ -117,6 +119,19 @@ class TableQueryService:
         if static.for_user is not None:
             static = static.for_user(static, current_user)
         return static, await self._columns(static, current_user.workspace_id)
+
+    async def _related_columns(self, columns: list[Any], current_user: UserModel) -> dict[int, list[Any]]:
+        """Колонки целевых таблиц связей — только тех, что пользователь вправе видеть."""
+        wanted = {int((c.config or {}).get("table_id", 0)) for c in columns if c.data_type == "relation"}
+        if not wanted:
+            return {}
+        access = await self.repo.user_table_member_access(current_user.id)
+        found: dict[int, list[Any]] = {}
+        for target_id in wanted:
+            table = await self.repo.get_user_table(target_id)
+            if table is not None and can_view_table(table, current_user, access.get(target_id)):
+                found[target_id] = await self.repo.list_user_columns(target_id)
+        return found
 
     async def _columns(self, source: SourceDef, workspace_id: int) -> dict[str, ColumnDef]:
         """Все колонки источника: из реестра плюс свои поля компании (cf_<id>)."""
@@ -150,6 +165,7 @@ class TableQueryService:
                     required=c.required,
                     format=c.format,
                     currency=c.currency,
+                    relation_table_id=c.relation_table_id,
                 )
                 for c in columns.values()
             ],
@@ -219,7 +235,8 @@ class TableQueryService:
         if flt.op not in OPS_BY_TYPE[col.type]:
             raise _bad(f"Операция «{flt.op}» недопустима для колонки «{col.key}»")
 
-        expr = col.expr
+        # «содержит» у связи ищет по названиям записей, «пусто» — по самим связям
+        expr = col.sort_expr if col.type == "relation" and flt.op == "contains" else col.expr
         if flt.op == "is_null":
             return expr.is_(None)
         if flt.op == "not_null":
@@ -322,6 +339,11 @@ class TableQueryService:
             if col is None:
                 raise _bad(f"Неизвестная колонка «{key}»")
             columns.append(col)
+        # связь показывается названиями: они едут вместе с номерами, даже если их не просили
+        for col in [c for c in columns if c.type == "relation"]:
+            names = columns_by_key[f"{col.key}_name"]
+            if names not in columns:
+                columns.append(names)
         return columns
 
     # ── поиск ────────────────────────────────────────────────────────────────
@@ -621,6 +643,12 @@ class TableQueryService:
         searched = self._search_condition(available, selected, search)
         if searched is not None:
             conditions.append(searched)
+        relations = {c.key for c in selected if c.type == "relation"}
+        selected = [  # в файл идут названия связанных записей, а не их номера
+            replace(available[f"{c.key}_name"], label=c.label) if c.key in relations else c
+            for c in selected
+            if not any(c.key == f"{key}_name" for key in relations)
+        ]
         first = await self._page(source, available, selected, conditions, sorts, 1, EXPORT_PAGE)
         if first.total > MAX_EXPORT_ROWS:
             raise HTTPException(

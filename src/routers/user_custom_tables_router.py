@@ -19,6 +19,8 @@ from src.schemas.user_custom_table import (
     ColumnConvert,
     ColumnConvertReport,
     DuplicatesReport,
+    LinkedRecord,
+    RowLinks,
     TableCopy,
     TableEventSchema,
     TableFromSelection,
@@ -42,6 +44,7 @@ from src.schemas.user_table_import import ImportFileColumns, TableImportColumnSp
 from src.services.table_column_convert import TableColumnConverter
 from src.services.table_management_service import TableManagementService
 from src.services.table_query_service import TableQueryService
+from src.services.table_relation_service import TableRelationService
 from src.services.user_custom_table_row_service import UserCustomTableRowService
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.user_table_import_service import UserTableImportService, describe_file
@@ -594,3 +597,26 @@ async def unarchive_table(table_id: int, session: SessionDep, current_user: User
 @router.get("/{table_id}/journal", response_model=list[TableEventSchema], summary="Журнал операций")
 async def table_journal(table_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)):
     return await get_management_service(session).journal(table_id, current_user)
+
+
+@router.get(
+    "/{table_id}/columns/{column_id}/options",
+    response_model=list[LinkedRecord],
+    summary="Записи для выбора в связи",
+)
+async def relation_options(
+    table_id: int,
+    column_id: int,
+    session: SessionDep,
+    search: str | None = Query(None, max_length=100),
+    current_user: UserModel = Depends(get_current_user),
+):
+    service = TableRelationService(get_user_table_service(session))
+    return await service.options(table_id, column_id, search, current_user)
+
+
+@router.get("/{table_id}/rows/{row_id}/links", response_model=RowLinks, summary="Связи строки")
+async def row_links(
+    table_id: int, row_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)
+):
+    return await TableRelationService(get_user_table_service(session)).row_links(table_id, row_id, current_user)

@@ -40,7 +40,7 @@ const DEFAULT_COL_WIDTH = 160; // колонка без сохранённой �
 export function DataGrid({
     columns, items, sort, onSort, loading,
     editable = () => false, onEdit = () => ({ ok: true }), cellErrors = {}, pending = {}, users = [], usersById = {},
-    onEditingChange, onDeleteRow, onDuplicateRow, onOpenRow, onPasteText, onClearRange, onFillDown,
+    onEditingChange, onDeleteRow, onDuplicateRow, onOpenRow, onShowLinks, onPickRelation, onPasteText, onClearRange, onFillDown,
     layout = null, onResizeColumn, onResetWidth, totals = null, aggregate = "sum", fills = {}, canFill = false, onFill,
     onUndo, onRedo, rules = [], jump = null,
     columnAggs = {}, onSetColumnAggregate, onSetSort, onHideColumn, onToggleFreeze, onMoveColumn, onReorderColumns, onFilterColumn,
@@ -118,8 +118,8 @@ export function DataGrid({
     const sized = !!layout && Object.keys(layout.widths).length > 0;
     const frozen = !!layout?.freeze;
     const widthOf = c => layout?.widths[c.key] ?? DEFAULT_COL_WIDTH;
-    const hasActions = Boolean(onDeleteRow || onOpenRow);
-    const actionsWidth = onDuplicateRow ? 88 : 48;
+    const hasActions = Boolean(onDeleteRow || onOpenRow || onShowLinks);
+    const actionsWidth = (onDuplicateRow ? 88 : 48) + (onShowLinks ? 40 : 0);
     const tableWidth = sized ? columns.reduce((sum, c) => sum + widthOf(c), hasActions ? actionsWidth : 0) : undefined;
 
     // Ширина колонки: тянем за правый край заголовка. Первое движение фиксирует ширину всех колонок (snapshot),
@@ -159,6 +159,7 @@ export function DataGrid({
         const column = columns[c];
         if (!column || !editable(column)) return;
         if (column.type === "boolean") { onEdit(items[r], column, !items[r][column.key]); return; } // флажок переключается сразу
+        if (column.type === "relation") { onPickRelation?.(items[r], column); return; } // записи выбирают в окне
         setEditing({ r, c, initialText });
     };
 
@@ -366,7 +367,9 @@ export function DataGrid({
                         <tr key={row._id}>
                             {columns.map((c, ci) => {
                                 const value = row[c.key];
-                                const text = c.type === "user" && value != null ? (usersById[value] ?? `#${value}`) : formatCell(value, c);
+                                const text = c.type === "relation"
+                                    ? (row[`${c.key}_name`] ?? (value ?? []).map(id => `№ ${id}`).join(", "))
+                                    : c.type === "user" && value != null ? (usersById[value] ?? `#${value}`) : formatCell(value, c);
                                 const key = cellKey(row._id, c.key);
                                 const isSelected = sel?.r === r && sel?.c === ci;
                                 const isEditing = editing?.r === r && editing?.c === ci;
@@ -411,6 +414,7 @@ export function DataGrid({
                             {hasActions && (
                                 <td className="tbl-act-col">
                                     {onOpenRow && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Открыть задачу ${row._id}`} title="Открыть в списке задач" onClick={() => onOpenRow(row)}>↗</button>}
+                                    {onShowLinks && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Связи строки ${row._id}`} title="Связи строки" onClick={() => onShowLinks(row)}>⇄</button>}
                                     {onDuplicateRow && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Дублировать строку ${row._id}`} title="Дублировать строку" onClick={() => onDuplicateRow(row)}>⧉</button>}
                                     {onDeleteRow && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Удалить строку ${row._id}`} title="Удалить строку" onClick={() => onDeleteRow(row)}>🗑</button>}
                                 </td>

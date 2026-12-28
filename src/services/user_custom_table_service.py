@@ -216,6 +216,7 @@ class UserCustomTableService:
             visibility=data.visibility,
             owner_id=user.id,
         )
+        configs = [await self._relation_config(None, c, user) for c in data.columns]
         columns = [
             UserCustomTableColumnModel(
                 name=c.name,
@@ -231,6 +232,7 @@ class UserCustomTableService:
                 description=c.description,
                 max_length=c.max_length,
                 check_mode=c.check_mode,
+                config=configs[i],
             )
             for i, c in enumerate(data.columns)
         ]
@@ -351,6 +353,11 @@ class UserCustomTableService:
             setattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type], value)
             row.updated_at = datetime.now(timezone.utc)  # новая версия строки
 
+    async def _relation_config(self, table_id: int | None, data: UserTableColumnCreate, user: UserModel) -> dict | None:
+        from src.services.table_relation_service import TableRelationService  # импорт здесь: сервисы взаимно связаны
+
+        return await TableRelationService(self).column_config(table_id, data, user)
+
     async def add_column(self, table_id: int, data: UserTableColumnCreate, user: UserModel) -> UserTableColumnSchema:
         table = await self._managed_table_or_error(table_id, user)
         if len(await self.repo.list_columns(table.id)) >= MAX_COLUMNS_PER_TABLE:
@@ -360,8 +367,10 @@ class UserCustomTableService:
         formula = (
             self._canonical_formula(data.formula, existing) if data.data_type == "formula" and data.formula else None
         )
+        config = await self._relation_config(table.id, data, user)
         self.repo.set_audit_user(user.id)
         column = UserCustomTableColumnModel(
+            config=config,
             table_id=table.id,
             name=data.name,
             data_type=data.data_type,
@@ -428,6 +437,13 @@ class UserCustomTableService:
                 409, f"Колонка «{column.name}» используется в формулах: {names}. Сначала измените или удалите их"
             )
         self.repo.set_audit_user(user.id)
+        used = [
+            c.name
+            for c in await self.repo.list_columns(table.id)
+            if c.data_type == "lookup" and (c.config or {}).get("relation_column_id") == column.id
+        ]
+        if used:
+            raise HTTPException(409, "По этой связи считают колонки: " + ", ".join(f"«{n}»" for n in used))
         self.repo.add_event(table.id, user, "column_delete", f"Удалена колонка «{column.name}»")
         await self.repo.soft_delete_column(column)
         await logger.ainfo("user_table_column_deleted", table_id=table.id, column_id=column_id)

@@ -20,6 +20,7 @@ export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) 
     const [source, setSource] = useState(() => loadLastSource());
     const [dialog, setDialog] = useState(null); // create | file | template | archive
     const [query, setQuery] = useState("");
+    const [focus, setFocus] = useState(null); // переход по связи: { source, id, n }
     const [order, setOrder] = useState(loadOrder);
     const [ordering, setOrdering] = useState(false); // показывать стрелки перемещения
 
@@ -54,7 +55,7 @@ export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) 
         return () => { unsubscribe(); clearTimeout(timerRef.current); };
     }, [bus, loadSources]);
 
-    const open = key => { setSource(key); saveLastSource(key); };
+    const open = key => { setFocus(null); setSource(key); saveLastSource(key); };
 
     // Новая таблица: обновляем список и сразу открываем её. Запрос списка уже учтёт её, но на случай гонки с событием
     // выбранную таблицу подставляем явно после ответа.
@@ -126,8 +127,15 @@ export function TablesTab({ token, canManage = false, bus = null, onOpenTask }) 
                 </nav>
                 <section className="tbl-main" aria-label={current?.label ?? "Таблица"}>
                     {current ? <TableView
-                        key={current.key} token={token} source={current.key} canManage={canManage} bus={bus}
+                        key={focus?.source === current.key ? `${current.key}:${focus.n}` : current.key} token={token} source={current.key} canManage={canManage} bus={bus}
                         onOpenTask={onOpenTask}
+                        initialFilters={focus?.source === current.key ? [{ field: "id", op: "eq", value: focus.id }] : undefined}
+                        onOpenRecord={(tableId, rowId) => {
+                            const source = `${USER_TABLE_PREFIX}${tableId}`;
+                            setFocus(f => ({ source, id: rowId, n: (f?.n ?? 0) + 1 }));
+                            setSource(source);
+                            saveLastSource(source);
+                        }}
                         onSourcesChanged={() => loadSources(true)} onTableDeleted={() => loadSources(true)} onTableCreated={created}
                     /> : <div className="empty-state"><p>Нет доступных таблиц.</p></div>}
                 </section>

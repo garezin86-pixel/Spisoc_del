@@ -37,10 +37,10 @@ logger = structlog.get_logger()
 MAX_COPY_ROWS = 10_000
 MAX_SELECTION_ROWS = 5_000
 JOURNAL_LIMIT = 200
-_VALUES = ("value_text", "value_number", "value_date", "value_bool", "value_ref", "value_datetime")
+_VALUES = ("value_text", "value_number", "value_date", "value_bool", "value_ref", "value_datetime", "value_links")
 _SETTINGS = (
     "name", "data_type", "options", "currency", "position", "is_unique", "min_value", "max_value",
-    "is_required", "default_value", "description", "max_length", "check_mode",
+    "is_required", "default_value", "description", "max_length", "check_mode", "config",
 )  # fmt: skip
 
 
@@ -73,6 +73,7 @@ class TableManagementService:
         await self._require_room()
         columns = await self.repo.list_columns(source.id)
         rows: list[UserCustomTableRowModel] = []
+        new_rows: dict[int, UserCustomTableRowModel] = {}
         if data.with_data:
             row = UserCustomTableRowModel
             query = select(row).where(row.table_id == source.id, row.not_deleted_filter())
@@ -115,11 +116,37 @@ class TableManagementService:
                         **{name: getattr(old, name) for name in _VALUES},
                     )
                 )
+        self._remap_relations(source.id, copy.id, columns, copies, rows, new_rows)
         await self._copy_rules(source.id, copy.id, keys, user)
         what = "с данными" if data.with_data else "только структура"
         self.repo.add_event(copy.id, user, "copy", f"Копия таблицы «{source.name}» ({what}), строк: {len(rows)}")
         await self.repo.commit()
         return await self.tables.get_table(copy.id, user)
+
+    def _remap_relations(
+        self, source_id: int, copy_id: int, columns: list, copies: dict, rows: list, new_rows: dict
+    ) -> None:
+        """В копии «из связанной» считает по своей связи, а связь таблицы с самой собой ведёт внутрь копии."""
+        inner: set[int] = set()
+        for column in columns:
+            config = dict(column.config or {})
+            if column.data_type == "lookup" and config.get("relation_column_id") in copies:
+                config["relation_column_id"] = copies[config["relation_column_id"]].id
+            elif column.data_type == "relation" and config.get("table_id") == source_id:
+                config["table_id"] = copy_id
+                if config.get("label_column_id") in copies:
+                    config["label_column_id"] = copies[config["label_column_id"]].id
+                inner.add(copies[column.id].id)
+            else:
+                continue
+            copies[column.id].config = config
+        if not inner or not rows:
+            return
+        ids = {old: new.id for old, new in new_rows.items()}
+        for cell in list(self.session.new):
+            if isinstance(cell, UserCustomTableCellModel) and cell.column_id in inner and cell.value_links:
+                kept = [str(ids[int(v)]) for v in cell.value_links.split("\n") if v and int(v) in ids]
+                cell.value_links = "\n" + "\n".join(kept) + "\n" if kept else None
 
     async def _copy_rules(self, source_id: int, copy_id: int, keys: dict[str, str], user: UserModel) -> None:
         query = select(TableRuleSetModel).where(TableRuleSetModel.source == f"uct_{source_id}")

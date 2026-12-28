@@ -11,6 +11,7 @@ import { ImportRowsModal } from "./ImportRowsModal";
 import { PasteDialog } from "./PasteDialog";
 import { CellHistoryModal } from "./CellHistoryModal";
 import { RulesModal } from "./RulesModal";
+import { LinksModal, RelationPicker } from "./RelationModals";
 import { ManageTableModal } from "./ManageTableModal";
 import { SelectionModal } from "./TableSourceModals";
 import { DENSITIES, HOTKEYS, loadDensity, rowPosition, saveDensity, screenShortcut } from "./viewPrefs";
@@ -58,11 +59,13 @@ const without = (map, key) => {
 // bus — шина событий `rows_changed` (живая синхронизация, этап 7.4); без неё таблица обновляется только вручную.
 // Для своих таблиц (`uct_<id>`): «+ строка», импорт, настройки и удаление строк по правам таблицы (этап 7.5);
 // onSourcesChanged — таблицу переименовали или изменили доступ, onTableDeleted — удалили.
-export function TableView({ token, source, canManage = false, bus = null, onSourcesChanged, onTableDeleted, onTableCreated, onOpenTask }) {
+export function TableView({ token, source, canManage = false, bus = null, onSourcesChanged, onTableDeleted, onTableCreated, onOpenTask, onOpenRecord, initialFilters }) {
     const [meta, setMeta] = useState(null);
     const [metaError, setMetaError] = useState(null);
     const [keys, setKeys] = useState([]);
-    const [filters, setFilters] = useState([]);
+    const [filters, setFilters] = useState(() => initialFilters ?? []);
+    const [picking, setPicking] = useState(null); // { row, column } — выбор записей связи
+    const [linksRow, setLinksRow] = useState(null); // номер строки, чьи связи показаны
     const [sort, setSort] = useState([]);
     const [page, setPage] = useState(1);
     const [data, setData] = useState(EMPTY);
@@ -877,7 +880,8 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             ) : (
                 <DataGrid
                     columns={columns} items={data.items} sort={sort} onSort={changeSort} loading={loading}
-                    editable={editable} onEdit={handleEdit} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
+                    editable={editable} onEdit={handleEdit} onPickRelation={(row, column) => setPicking({ row, column })}
+                    onShowLinks={isUserTable ? row => setLinksRow(row._id) : undefined} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
                     onEditingChange={handleEditingChange}
                     onOpenRow={source === "tasks" && onOpenTask && keys.includes("title") ? row => onOpenTask(row.title) : undefined}
                     onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
@@ -951,6 +955,15 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             {dialog === "fields" && fieldsEntity && (
                 <CustomFieldsModal token={token} initialEntity={fieldsEntity} onClose={() => setDialog(null)} onChanged={refreshAll} />
             )}
+            {picking && (
+                <RelationPicker
+                    token={token} tableId={tableId} column={picking.column} ids={picking.row[picking.column.key]}
+                    names={picking.row[`${picking.column.key}_name`]}
+                    multiple={Boolean(userTable?.columns.find(c => `c${c.id}` === picking.column.key)?.config?.multiple)}
+                    onSave={ids => handleEdit(picking.row, picking.column, ids)} onClose={() => setPicking(null)}
+                />
+            )}
+            {linksRow !== null && <LinksModal token={token} tableId={tableId} rowId={linksRow} onOpen={onOpenRecord} onClose={() => setLinksRow(null)} />}
             {dialog === "manage" && userTable && (
                 <ManageTableModal
                     token={token} table={userTable} onClose={() => setDialog(null)}

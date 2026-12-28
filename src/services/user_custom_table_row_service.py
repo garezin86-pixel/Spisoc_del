@@ -41,6 +41,7 @@ from src.schemas.user_custom_table import (
 from src.services.column_rules import default_of, normalize, value_error
 from src.services.column_types import unpack_multi
 from src.services.row_version import require_current_version
+from src.services.table_relation_service import TableRelationService
 from src.services.user_custom_table_service import UserCustomTableService
 from src.services.value_coercion import coerce_value
 
@@ -82,6 +83,11 @@ class UserCustomTableRowService:
         if found is None:
             raise HTTPException(422, f"Колонка «{column.name}»: {what} с id {ref_id} не найден")
 
+    async def _verify_relation(
+        self, column: UserCustomTableColumnModel, value: str, current: str | None, user: UserModel
+    ) -> None:
+        await TableRelationService(self.table_service).verify_targets(column, value, current, user)
+
     async def _require_valid(
         self, table_id: int, column: UserCustomTableColumnModel, value: Any, exclude_row_id: int | None = None
     ) -> None:
@@ -120,7 +126,7 @@ class UserCustomTableRowService:
         if not keys:
             raise HTTPException(422, "Выберите хотя бы одну колонку")
         for key in keys:
-            if key not in columns or columns[key].data_type == "formula":
+            if key not in columns or columns[key].data_type in ("formula", "lookup", "relation"):
                 raise HTTPException(422, f"По колонке «{key}» искать дубликаты нельзя")
         by_row: dict[int, dict[str, Any]] = {}
         for key in keys:
@@ -185,6 +191,8 @@ class UserCustomTableRowService:
                 raise HTTPException(422, f"Неизвестная колонка «{key}»")
             if column.data_type == "formula":
                 raise HTTPException(422, f"Колонка «{column.name}» вычисляется по формуле и не редактируется")
+            if column.data_type == "lookup":
+                raise HTTPException(422, f"Колонка «{column.name}» берётся из связанной записи и не редактируется")
             coerced[key] = coerce_value(column.name, column.data_type, column.options, raw, noun="Колонка")
         return coerced
 
@@ -199,7 +207,9 @@ class UserCustomTableRowService:
             cell = cells_by_column.get(column.id)
             # У формулы нет сохранённых значений: её считает запрос таблицы (/tables/uct_N/rows)
             values[key] = (
-                cell.value_for(column.data_type) if cell is not None and column.data_type != "formula" else None
+                cell.value_for(column.data_type)
+                if cell is not None and column.data_type not in ("formula", "lookup")
+                else None
             )
         return UserTableRowSchema(
             id=row.id,
@@ -244,6 +254,9 @@ class UserCustomTableRowService:
                 await self._verify_link(columns[key], value)
         if await self.row_repo.count_rows(table_id) >= MAX_ROWS_PER_TABLE:
             raise HTTPException(409, f"В таблице не больше {MAX_ROWS_PER_TABLE} строк")
+        for key, value in coerced.items():
+            if value is not None and columns[key].data_type == "relation":
+                await self._verify_relation(columns[key], value, None, user)
         await self._lock_unique(columns, coerced)
         for key, value in coerced.items():
             await self._require_valid(table_id, columns[key], value)
@@ -274,7 +287,7 @@ class UserCustomTableRowService:
         values: dict[str, Any] = {}
         skipped: list[str] = []
         for key, column in columns.items():
-            if column.data_type == "formula" or column.is_unique:
+            if column.data_type in ("formula", "lookup") or column.is_unique:
                 continue
             cell = cells.get(column.id)
             value = None if cell is None else getattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
@@ -284,12 +297,20 @@ class UserCustomTableRowService:
                 except HTTPException:
                     value = None
                     skipped.append(f"Колонка «{column.name}»: связанная запись недоступна и не скопирована")
+            if value is not None and column.data_type == "relation" and key not in data.values:
+                try:
+                    await self._verify_relation(column, str(value), None, user)
+                except HTTPException:
+                    value = None
+                    skipped.append(f"Колонка «{column.name}»: связанные записи недоступны и не скопированы")
             if isinstance(value, Decimal):
                 value = format(value, "f")
             elif isinstance(value, date):
                 value = value.isoformat()
             if column.data_type == "multiselect" and value is not None:
-                value = unpack_multi(value)
+                value = unpack_multi(str(value))
+            elif column.data_type == "relation" and value is not None:
+                value = [int(v) for v in str(value).split("\n") if v]
             values[key] = value
         self.warnings.extend(skipped)
         return await self.create_row(table_id, UserTableRowCreate(values={**values, **data.values}), user)
@@ -318,6 +339,8 @@ class UserCustomTableRowService:
             if value is None and column.is_required:
                 raise HTTPException(422, f"Колонка «{column.name}» обязательна: очистить нельзя")
             await self._require_valid(table_id, column, value, exclude_row_id=row.id)
+            if value is not None and column.data_type == "relation":
+                await self._verify_relation(column, value, None if current is None else str(current), user)
             if value is not None and column.data_type in LINK_COLUMN_TYPES:
                 await self._verify_link(column, value)
             if cell is None:
@@ -349,7 +372,7 @@ class UserCustomTableRowService:
             old = {c.column_id: c for c in await self.row_repo.list_cells([row.id])}
             fill = []  # (колонка, значение по умолчанию) для пустых обязательных
             for column in columns.values():
-                if column.data_type == "formula":
+                if column.data_type in ("formula", "lookup"):
                     continue
                 cell = old.get(column.id)
                 value = None if cell is None else getattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
