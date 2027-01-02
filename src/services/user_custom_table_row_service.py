@@ -65,6 +65,7 @@ class UserCustomTableRowService:
         user_repo: UserRepository,
     ):
         self.warnings: list[str] = []  # нарушения в режиме «предупреждение» за этот запрос
+        self._locked: set[str] = set()  # защищённые колонки, которые этот пользователь менять не вправе
         self.row_repo = row_repo
         self.table_service = table_service
         self.client_repo = client_repo
@@ -82,6 +83,10 @@ class UserCustomTableRowService:
             found, what = await self.user_repo.get_by_id(ref_id), "Пользователь"
         if found is None:
             raise HTTPException(422, f"Колонка «{column.name}»: {what} с id {ref_id} не найден")
+
+    def _require_unlocked(self, column: UserCustomTableColumnModel) -> None:
+        if column.key in self._locked:
+            raise HTTPException(403, f"Колонка «{column.name}» защищена: менять её могут управляющие таблицей")
 
     async def _verify_relation(
         self, column: UserCustomTableColumnModel, value: str, current: str | None, user: UserModel
@@ -180,7 +185,11 @@ class UserCustomTableRowService:
             table = await self.table_service.get_table_for_row_edit(table_id, user)
         else:
             table = await self.table_service.get_visible_table(table_id, user)
-        return {c.key: c for c in await self.table_service.list_columns(table.id)}
+        columns = {c.key: c for c in await self.table_service.list_columns(table.id)}
+        if edit:
+            manage = await self.table_service.can_manage(table, user)
+            self._locked = set() if manage else {key for key, c in columns.items() if c.is_locked}
+        return columns
 
     @staticmethod
     def _coerce_values(columns: dict[str, UserCustomTableColumnModel], values: dict[str, Any]) -> dict[str, Any]:
@@ -243,6 +252,9 @@ class UserCustomTableRowService:
     async def create_row(self, table_id: int, data: UserTableRowCreate, user: UserModel) -> UserTableRowSchema:
         columns = await self._columns_by_key(table_id, user, edit=True)
         coerced = self._coerce_values(columns, data.values)
+        for key, value in coerced.items():
+            if value is not None:
+                self._require_unlocked(columns[key])
         for key, column in columns.items():
             if key not in data.values and column.default_value is not None:
                 coerced[key] = default_of(column)  # явный null в запросе значением по умолчанию не заменяется
@@ -287,7 +299,7 @@ class UserCustomTableRowService:
         values: dict[str, Any] = {}
         skipped: list[str] = []
         for key, column in columns.items():
-            if column.data_type in ("formula", "lookup") or column.is_unique:
+            if column.data_type in ("formula", "lookup") or column.is_unique or column.key in self._locked:
                 continue
             cell = cells.get(column.id)
             value = None if cell is None else getattr(cell, CELL_VALUE_COLUMN_BY_TYPE[column.data_type])
@@ -336,6 +348,7 @@ class UserCustomTableRowService:
                 current = current.replace(tzinfo=timezone.utc)  # SQLite отдаёт время без пояса
             if current == value:
                 continue  # значение не изменилось — ничего не пишем (и связь не перепроверяем)
+            self._require_unlocked(column)
             if value is None and column.is_required:
                 raise HTTPException(422, f"Колонка «{column.name}» обязательна: очистить нельзя")
             await self._require_valid(table_id, column, value, exclude_row_id=row.id)

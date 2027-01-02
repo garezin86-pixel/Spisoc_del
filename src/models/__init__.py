@@ -33,7 +33,10 @@ from src.models.user_custom_table import (
     UserCustomTableMemberModel,
     UserCustomTableModel,
     UserCustomTableRowModel,
+    UserTableCommentModel,
     UserTableEventModel,
+    UserTableFileModel,
+    UserTableGroupAccessModel,
 )
 from src.models.webhook import WebhookModel
 from src.models.workspace import WorkspaceModel
@@ -75,6 +78,9 @@ __all__ = [
     "UserCustomTableLinkModel",
     "UserCustomTableRowModel",
     "UserTableEventModel",
+    "UserTableCommentModel",
+    "UserTableFileModel",
+    "UserTableGroupAccessModel",
     "UserCustomTableCellModel",
     "UserCustomTableMemberModel",
     "TableCellFillModel",

@@ -13,7 +13,7 @@
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -478,6 +478,7 @@ def user_table_source(
     columns: Sequence[UserCustomTableColumnModel],
     workspace_id: int,
     related: Mapping[int, Sequence[UserCustomTableColumnModel]] | None = None,
+    can_manage: bool = True,
 ) -> SourceDef:
     """Источник по самостоятельной таблице: строка таблицы = строка источника, колонка таблицы = колонка `c<id>`.
 
@@ -632,6 +633,9 @@ def user_table_source(
     def joins(stmt: Select) -> Select:
         return stmt.select_from(row).outerjoin(UserModel, UserModel.id == row.created_by_id)
 
+    if not can_manage:  # защищённые колонки остальные только читают
+        locked = {c.key for c in columns if c.is_locked}
+        user_columns = [replace(d, editable=False) if d.key in locked else d for d in user_columns]
     return SourceDef(
         key=f"{USER_TABLE_PREFIX}{table_id}",
         label=table.name,

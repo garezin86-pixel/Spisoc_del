@@ -51,7 +51,7 @@ from src.services.table_registry import (
     parse_user_table_source_key,
     user_table_source,
 )
-from src.services.user_custom_table_service import can_view_table
+from src.services.user_custom_table_service import can_manage_table, can_view_table
 
 MAX_FILTERS = 20
 MAX_SEARCH = 100  # символов в строке поиска
@@ -111,7 +111,9 @@ class TableQueryService:
                 raise HTTPException(404, "Источник таблицы не найден")
             columns = await self.repo.list_user_columns(table_id)
             related = await self._related_columns(columns, current_user)
-            source = user_table_source(table, columns, current_user.workspace_id, related)
+            own = (await self.repo.user_table_member_access(current_user.id)).get(table.id)
+            manage = can_manage_table(table, current_user, own)
+            source = user_table_source(table, columns, current_user.workspace_id, related, can_manage=manage)
             return source, {c.key: c for c in source.columns}
         static = SOURCES.get(source_key)
         if static is None:

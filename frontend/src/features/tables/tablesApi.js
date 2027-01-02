@@ -1,5 +1,5 @@
 import { filtersParam } from "./filterTree";
-import { apiRequest } from "../../api";
+import { apiRequest, downloadFile } from "../../api";
 import { buildRowsQuery, buildTotalsQuery } from "./tableLogic";
 
 // Слой API Smart Tables: только запросы, без состояния. Формат ответов описан в docs/smart-tables.md.
@@ -285,3 +285,23 @@ export function getRelationOptions(token, tableId, columnId, search = "") {
 export function getRowLinks(token, tableId, rowId) {
     return apiRequest({ path: `/user-custom-tables/${tableId}/rows/${rowId}/links`, token });
 }
+
+// ─── Совместная работа ───────────────────────────────────────────────────────
+export const getTableGroups = (token, tableId) => apiRequest({ path: `/user-custom-tables/${tableId}/groups`, token });
+export const setTableGroups = (token, tableId, groups) =>
+    apiRequest({ path: `/user-custom-tables/${tableId}/groups`, method: "PUT", token, body: { groups } });
+export const listCompanyGroups = token => apiRequest({ path: "/groups?page=1&size=100", token });
+
+const rowPath = (tableId, rowId, suffix) => `/user-custom-tables/${tableId}/rows/${rowId}${suffix}`;
+export const getDiscussion = (token, tableId, rowId) => apiRequest({ path: rowPath(tableId, rowId, "/discussion"), token });
+export const addRowComment = (token, tableId, rowId, text) =>
+    apiRequest({ path: rowPath(tableId, rowId, "/comments"), method: "POST", token, body: { text } });
+export const deleteRowItem = (token, tableId, rowId, kind, id) =>
+    apiRequest({ path: rowPath(tableId, rowId, `/${kind}/${id}`), method: "DELETE", token });
+export const uploadRowFile = (token, tableId, rowId, file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiRequest({ path: rowPath(tableId, rowId, "/files"), method: "POST", token, body: form });
+};
+export const downloadRowFile = (token, tableId, rowId, file) =>
+    downloadFile({ path: rowPath(tableId, rowId, `/files/${file.id}`), token, fallbackName: file.filename });

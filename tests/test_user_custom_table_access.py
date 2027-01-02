@@ -62,7 +62,7 @@ async def test_restricted_table_visible_to_members_only(client, people):
     table = await _table(client, owner_h)
     tid = table["id"]
     assert (await _members(client, owner_h, table, {"user_id": ids["other"]})) == [
-        {"user_id": ids["other"], "username": "other", "can_edit": True}
+        {"user_id": ids["other"], "username": "other", "can_edit": True, "is_admin": False}
     ]
 
     # участник видит таблицу везде: список, карточка, источники, строки

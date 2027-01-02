@@ -152,6 +152,8 @@ class UserCustomTableColumnModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     currency: Mapped[Optional[str]] = mapped_column(String(3), nullable=True)  # только у money
     # relation: {table_id, label_column_id, multiple}; lookup: {relation_column_id, function, target_column_id}
     config: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # значения правят только управляющие таблицей
+    is_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     check_mode: Mapped[str] = mapped_column(String(5), nullable=False, default="block", server_default="block")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
@@ -275,6 +277,7 @@ class UserCustomTableMemberModel(AuditMixin, SoftDeleteMixin, TenantMixin, Base)
     table_id: Mapped[int] = mapped_column(ForeignKey("user_custom_tables.id", ondelete="CASCADE"), nullable=False)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -309,6 +312,47 @@ class UserCustomTableLinkModel(TenantMixin, Base):
         Index("ix_user_custom_table_links_row", "row_id", "column_id"),
         Index("ix_user_custom_table_links_target", "target_row_id"),
     )
+
+
+class UserTableGroupAccessModel(TenantMixin, Base):
+    """Доступ группы к таблице с ограниченным доступом: все участники группы получают эти права."""
+
+    __tablename__ = "user_table_group_access"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    table_id: Mapped[int] = mapped_column(ForeignKey("user_custom_tables.id", ondelete="CASCADE"), nullable=False)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+    __table_args__ = (UniqueConstraint("table_id", "group_id", name="uq_user_table_group_access"),)
+
+
+class UserTableCommentModel(TenantMixin, Base):
+    __tablename__ = "user_table_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    row_id: Mapped[int] = mapped_column(
+        ForeignKey("user_custom_table_rows.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    author_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    text: Mapped[str] = mapped_column(String(2000), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class UserTableFileModel(TenantMixin, Base):
+    __tablename__ = "user_table_files"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    row_id: Mapped[int] = mapped_column(
+        ForeignKey("user_custom_table_rows.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    uploaded_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_size: Mapped[int] = mapped_column(nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    storage_url: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
 @event.listens_for(Session, "after_flush")

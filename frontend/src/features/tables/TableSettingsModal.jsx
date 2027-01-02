@@ -10,6 +10,7 @@ import {
     DEFAULT_TYPES, REQUIRED_TYPES, UNIQUE_TYPES, newColumnDraft, optionsText, parseOptions, referencableColumns, rulesDraft, rulesPatch, typeLabel, validateColumns,
     validateTableName,
 } from "./userTables";
+import { RoleSelect, TableGroups } from "./TableAccess";
 import { AddRelationColumn } from "./AddRelationColumn";
 import { FormulaInput } from "./FormulaInput";
 import { CURRENCIES, LENGTH_TYPES, NUMERIC_TYPES, OPTION_TYPES } from "./columnKinds";
@@ -26,7 +27,7 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
     const [rules, setRules] = useState(() => rulesDraft(column));
     useEffect(() => { setRules(rulesDraft(column)); }, [
         column.is_unique, column.min_value, column.max_value, column.is_required, column.default_value,
-        column.description, column.max_length, column.check_mode,
+        column.description, column.max_length, column.check_mode, column.is_locked,
     ]);
     // у своих полей CRM (CustomFieldsModal) этих настроек нет: признак — поле is_unique в ответе сервера
     const hasRules = column.is_unique !== undefined;
@@ -82,6 +83,10 @@ export function ColumnRow({ column, first, last, busy, onSave, onMove, onDelete,
                         className="form-input" placeholder="Описание (подсказка в заголовке)" maxLength={500} value={rules.description} disabled={busy}
                         aria-label={`Описание колонки «${column.name}»`} onChange={e => setRule("description", e.target.value)}
                     />
+                    <label className="tbl-hint">
+                        <input type="checkbox" checked={rules.locked} disabled={busy} onChange={e => setRule("locked", e.target.checked)} />
+                        {" "}Правят только управляющие
+                    </label>
                     {canCheck && (
                         <>
                             <label className="tbl-hint">
@@ -366,13 +371,7 @@ function MembersTab({ table, users, busy, run, token, onSaved }) {
                 {members.map(m => (
                     <li key={m.user_id}>
                         <span className="tbl-members-name">{nameOf(m)}</span>
-                        <label className="tbl-picker-item">
-                            <input
-                                type="checkbox" checked={m.can_edit} disabled={busy} aria-label={`Правит строки: ${nameOf(m)}`}
-                                onChange={e => change(members.map(x => (x.user_id === m.user_id ? { ...x, can_edit: e.target.checked } : x)))}
-                            />
-                            <span>правит строки</span>
-                        </label>
+                        <RoleSelect entry={m} label={`Роль: ${nameOf(m)}`} disabled={busy} onChange={next => change(members.map(x => (x.user_id === m.user_id ? next : x)))} />
                         <button type="button" className="btn btn-ghost btn-sm" aria-label={`Убрать: ${nameOf(m)}`} disabled={busy} onClick={() => change(members.filter(x => x.user_id !== m.user_id))}>✕</button>
                     </li>
                 ))}
@@ -384,10 +383,11 @@ function MembersTab({ table, users, busy, run, token, onSaved }) {
                 </select>
                 <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !pick || members.length >= MAX_MEMBERS} onClick={add}>Добавить</button>
             </div>
-            <div className="tbl-hint">Участник видит таблицу; без права правки только читает. Владелец, admin и manager видят её всегда.</div>
+            <div className="tbl-hint">Читатель только смотрит, редактор меняет строки, администратор ещё и настраивает таблицу (удалить не может). Владелец, admin и manager видят её всегда.</div>
             <div className="tbl-modal-actions">
                 <button type="button" className="btn btn-primary" disabled={busy || !dirty} onClick={save}>{busy ? "Сохраняю…" : "Сохранить список"}</button>
             </div>
+            <TableGroups token={token} tableId={table.id} disabled={busy} />
         </div>
     );
 }

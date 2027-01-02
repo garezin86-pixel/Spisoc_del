@@ -312,3 +312,6 @@
 
 /* Выбор связанных записей */
 .tbl-record-list { list-style: none; margin: 8px 0; padding: 0; max-height: 280px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+
+/* Комментарии строк */
+.tbl-comment { white-space: pre-wrap; overflow-wrap: anywhere; }

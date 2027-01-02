@@ -11,6 +11,7 @@ import { ImportRowsModal } from "./ImportRowsModal";
 import { PasteDialog } from "./PasteDialog";
 import { CellHistoryModal } from "./CellHistoryModal";
 import { RulesModal } from "./RulesModal";
+import { RowDiscussionModal } from "./RowDiscussionModal";
 import { LinksModal, RelationPicker } from "./RelationModals";
 import { ManageTableModal } from "./ManageTableModal";
 import { SelectionModal } from "./TableSourceModals";
@@ -65,7 +66,9 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
     const [keys, setKeys] = useState([]);
     const [filters, setFilters] = useState(() => initialFilters ?? []);
     const [picking, setPicking] = useState(null); // { row, column } — выбор записей связи
-    const [linksRow, setLinksRow] = useState(null); // номер строки, чьи связи показаны
+    const [linksRow, setLinksRow] = useState(null);
+    const [talkRow, setTalkRow] = useState(null); // строка, чьи комментарии и файлы открыты
+    const [sharedKey, setSharedKey] = useState(0); // кто-то изменил общие правила или виды // номер строки, чьи связи показаны
     const [sort, setSort] = useState([]);
     const [page, setPage] = useState(1);
     const [data, setData] = useState(EMPTY);
@@ -132,7 +135,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             .then(r => { if (!cancelled) setShared(r); })
             .catch(() => {});
         return () => { cancelled = true; };
-    }, [token, source, showRules]);
+    }, [token, source, showRules, sharedKey]);
     const saveShared = async next => setShared(await setSharedRules(token, source, next));
     const [historyCell, setHistoryCell] = useState(null); // { rowId, key } — открыта «История изменений ячейки»
     const [filterRequest, setFilterRequest] = useState(null); // из меню колонки: «Фильтр по этой колонке»
@@ -277,7 +280,10 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
         if (editingRef.current) return;
         const plan = planRefresh(batchRef.current);
         batchRef.current = emptyBatch();
-        if (plan.meta) setMetaReloadKey(n => n + 1); // строки подтянутся после новых колонок
+        if (plan.meta) {
+            setMetaReloadKey(n => n + 1); // строки подтянутся после новых колонок
+            setSharedKey(n => n + 1);
+        }
         else if (plan.rows) {
             // сводка на экране — перечитываем её, а страница строк обновится при возврате к таблице
             if (modeRef.current !== MODES.table) setReportKey(n => n + 1);
@@ -330,7 +336,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
             setActiveViewKey(key => (key && !list.some(v => v.key === key) ? null : key)); // вид удалили или он стал недоступен
         } catch { /* виды недоступны — таблица всё равно открыта */ }
     }, [token, source]);
-    useEffect(() => { loadViews(); }, [loadViews]);
+    useEffect(() => { loadViews(); }, [loadViews, sharedKey]);
 
     // Правка ячейки: значение разбирается сразу (ошибка остаётся в редакторе), на экране оно меняется до ответа сервера,
     // сохранение идёт в очереди строки с её свежей версией; при отказе значение возвращается, а причина показывается.
@@ -881,7 +887,8 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                 <DataGrid
                     columns={columns} items={data.items} sort={sort} onSort={changeSort} loading={loading}
                     editable={editable} onEdit={handleEdit} onPickRelation={(row, column) => setPicking({ row, column })}
-                    onShowLinks={isUserTable ? row => setLinksRow(row._id) : undefined} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
+                    onShowLinks={isUserTable ? row => setLinksRow(row._id) : undefined}
+                    onShowDiscussion={isUserTable ? row => setTalkRow(row._id) : undefined} cellErrors={cellErrors} pending={pending} users={users} usersById={usersById}
                     onEditingChange={handleEditingChange}
                     onOpenRow={source === "tasks" && onOpenTask && keys.includes("title") ? row => onOpenTask(row.title) : undefined}
                     onDeleteRow={isUserTable && actions.deleteRows ? removeRow : undefined}
@@ -963,6 +970,7 @@ export function TableView({ token, source, canManage = false, bus = null, onSour
                     onSave={ids => handleEdit(picking.row, picking.column, ids)} onClose={() => setPicking(null)}
                 />
             )}
+            {talkRow !== null && <RowDiscussionModal token={token} tableId={tableId} rowId={talkRow} onClose={() => setTalkRow(null)} />}
             {linksRow !== null && <LinksModal token={token} tableId={tableId} rowId={linksRow} onOpen={onOpenRecord} onClose={() => setLinksRow(null)} />}
             {dialog === "manage" && userTable && (
                 <ManageTableModal

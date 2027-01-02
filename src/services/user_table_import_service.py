@@ -480,6 +480,7 @@ class UserTableImportService:
     ) -> TableImportReport:
         table = await self.table_service.get_table_for_row_edit(table_id, user)
         columns = {c.key: c for c in await self.table_service.list_columns(table.id)}
+        can_manage = await self.table_service.can_manage(table, user)
         if not mapping:
             raise HTTPException(422, "Не выбрано ни одной колонки для импорта")
         if len(set(mapping.values())) != len(mapping):
@@ -495,6 +496,8 @@ class UserTableImportService:
                 raise HTTPException(
                     422, f"Колонка «{column.name}» вычисляется по формуле: из файла её заполнить нельзя"
                 )
+            if column.is_locked and not can_manage:
+                raise HTTPException(403, f"Колонка «{column.name}» защищена: заполнять её могут управляющие таблицей")
             if column.data_type in ("relation", "lookup"):
                 raise HTTPException(422, f"Колонка «{column.name}»: связи из файла заполнить нельзя")
             if column.data_type in LINK_COLUMN_TYPES:

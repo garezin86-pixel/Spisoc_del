@@ -2,8 +2,10 @@
 """Самостоятельные таблицы пользователей (Smart Tables, этап 4.1): таблицы и колонки."""
 
 import json
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import TypeAdapter, ValidationError
 
 from src.core.dependencies import get_current_user
@@ -20,6 +22,8 @@ from src.schemas.user_custom_table import (
     ColumnConvertReport,
     DuplicatesReport,
     LinkedRecord,
+    RowCommentCreate,
+    RowDiscussion,
     RowLinks,
     TableCopy,
     TableEventSchema,
@@ -30,6 +34,8 @@ from src.schemas.user_custom_table import (
     UserTableColumnSchema,
     UserTableColumnUpdate,
     UserTableCreate,
+    UserTableGroupSchema,
+    UserTableGroupsUpdate,
     UserTableListItem,
     UserTableMemberSchema,
     UserTableMembersUpdate,
@@ -41,7 +47,9 @@ from src.schemas.user_custom_table import (
     UserTableUpdate,
 )
 from src.schemas.user_table_import import ImportFileColumns, TableImportColumnSpec, TableImportReport
+from src.services.active_storage import storage
 from src.services.table_column_convert import TableColumnConverter
+from src.services.table_discussion_service import TableDiscussionService
 from src.services.table_management_service import TableManagementService
 from src.services.table_query_service import TableQueryService
 from src.services.table_relation_service import TableRelationService
@@ -620,3 +628,96 @@ async def row_links(
     table_id: int, row_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)
 ):
     return await TableRelationService(get_user_table_service(session)).row_links(table_id, row_id, current_user)
+
+
+@router.get("/{table_id}/groups", response_model=list[UserTableGroupSchema], summary="Группы с доступом")
+async def list_table_groups(table_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)):
+    return await get_user_table_service(session).list_groups(table_id, current_user)
+
+
+@router.put("/{table_id}/groups", response_model=list[UserTableGroupSchema], summary="Задать доступ групп")
+async def set_table_groups(
+    table_id: int,
+    data: UserTableGroupsUpdate,
+    session: SessionDep,
+    current_user: UserModel = Depends(get_current_user),
+):
+    return await get_user_table_service(session).set_groups(table_id, data, current_user)
+
+
+def get_discussion_service(session: SessionDep) -> TableDiscussionService:
+    return TableDiscussionService(get_user_table_service(session))
+
+
+@router.get("/{table_id}/rows/{row_id}/discussion", response_model=RowDiscussion, summary="Комментарии и файлы строки")
+async def row_discussion(
+    table_id: int, row_id: int, session: SessionDep, current_user: UserModel = Depends(get_current_user)
+):
+    return await get_discussion_service(session).get(table_id, row_id, current_user)
+
+
+@router.post("/{table_id}/rows/{row_id}/comments", status_code=201, summary="Добавить комментарий")
+async def add_comment(
+    table_id: int,
+    row_id: int,
+    data: RowCommentCreate,
+    session: SessionDep,
+    current_user: UserModel = Depends(get_current_user),
+):
+    await get_discussion_service(session).add_comment(table_id, row_id, data.text, current_user)
+    return {"ok": True}
+
+
+@router.delete("/{table_id}/rows/{row_id}/comments/{comment_id}", summary="Удалить комментарий")
+async def delete_comment(
+    table_id: int,
+    row_id: int,
+    comment_id: int,
+    session: SessionDep,
+    current_user: UserModel = Depends(get_current_user),
+):
+    await get_discussion_service(session).delete_comment(table_id, row_id, comment_id, current_user)
+    return {"ok": True}
+
+
+@router.post("/{table_id}/rows/{row_id}/files", status_code=201, summary="Прикрепить файл")
+async def upload_file(
+    table_id: int,
+    row_id: int,
+    session: SessionDep,
+    file: UploadFile = File(...),
+    current_user: UserModel = Depends(get_current_user),
+):
+    await get_discussion_service(session).upload(table_id, row_id, file, current_user)
+    return {"ok": True}
+
+
+@router.get("/{table_id}/rows/{row_id}/files/{file_id}", summary="Скачать файл")
+async def download_file(
+    table_id: int,
+    row_id: int,
+    file_id: int,
+    session: SessionDep,
+    current_user: UserModel = Depends(get_current_user),
+):
+    found = await get_discussion_service(session).file(table_id, row_id, file_id, current_user)
+    if found.storage_url and found.storage_url.startswith("http"):
+        return RedirectResponse(url=await storage.get_presigned_url(found.storage_key, expires_in=60))
+    base = Path(storage.base_path).resolve()
+    path = (base / found.storage_key).resolve()
+    if not path.is_relative_to(base) or not path.exists():
+        raise HTTPException(404, "Файл на диске не найден")
+    # всегда как вложение и без угадывания типа: чужой HTML не должен открыться в браузере
+    return FileResponse(str(path), filename=found.filename, media_type="application/octet-stream")
+
+
+@router.delete("/{table_id}/rows/{row_id}/files/{file_id}", summary="Удалить файл")
+async def delete_file(
+    table_id: int,
+    row_id: int,
+    file_id: int,
+    session: SessionDep,
+    current_user: UserModel = Depends(get_current_user),
+):
+    await get_discussion_service(session).delete_file(table_id, row_id, file_id, current_user)
+    return {"ok": True}

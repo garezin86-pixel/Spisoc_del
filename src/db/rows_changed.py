@@ -85,17 +85,22 @@ def _models() -> dict[str, Any]:
         from src.models.custom_field import CustomFieldModel
         from src.models.deal import DealModel, PipelineModel, StageModel
         from src.models.deal_item import DealItemModel
+        from src.models.table_rule import TableRuleSetModel
+        from src.models.table_view import TableViewModel
         from src.models.task import SpisokModel
         from src.models.user_custom_table import (
             UserCustomTableColumnModel,
             UserCustomTableMemberModel,
             UserCustomTableModel,
             UserCustomTableRowModel,
+            UserTableGroupAccessModel,
         )
 
         _rules_cache = {
             "client": ClientModel,
             "task": SpisokModel,
+            "rules": TableRuleSetModel,
+            "view": TableViewModel,
             "deal": DealModel,
             "stage": (StageModel, PipelineModel),
             "item": DealItemModel,
@@ -104,6 +109,7 @@ def _models() -> dict[str, Any]:
             "column": UserCustomTableColumnModel,
             "row": UserCustomTableRowModel,
             "member": UserCustomTableMemberModel,
+            "group_access": UserTableGroupAccessModel,
         }
     return _rules_cache
 
@@ -126,6 +132,10 @@ def _visit(pending: _WorkspacePending, obj: Any, state: str) -> None:
         pending.touch("deals", obj.id)
         if state == "deleted" or (state == "dirty" and _changed(obj, _DEAL_DISPLAY)):
             pending.touch("deal_items", reload=True)
+    elif isinstance(obj, (m["rules"], m["view"])):
+        # общие правила и виды: открытые таблицы перечитают их; личный вид рассылать незачем
+        if isinstance(obj, m["rules"]) or obj.visibility == "shared":
+            pending.touch(obj.source, meta=True)
     elif isinstance(obj, m["task"]):
         pending.touch("tasks", obj.id)  # в событии только номера: что видно, решает запрос строк
     elif isinstance(obj, m["item"]):
@@ -145,7 +155,7 @@ def _visit(pending: _WorkspacePending, obj: Any, state: str) -> None:
         pending.touch(f"uct_{obj.table_id}", meta=True)
     elif isinstance(obj, m["row"]):
         pending.touch(f"uct_{obj.table_id}", obj.id)
-    elif isinstance(obj, m["member"]):
+    elif isinstance(obj, (m["member"], m["group_access"])):
         pending.sources = True  # у кого-то появился или пропал доступ: перечитать список таблиц
 
 
@@ -184,8 +194,14 @@ async def _uct_audience(engine: Any, workspace_id: int | None, table_id: int) ->
     пустой список (лучше пропустить событие, чем показать чужую таблицу)."""
     if engine is None or workspace_id is None:
         return []
+    from src.models.group import user_group
     from src.models.user import UserModel, UserRole
-    from src.models.user_custom_table import UserCustomTableMemberModel, UserCustomTableModel, UserTableVisibility
+    from src.models.user_custom_table import (
+        UserCustomTableMemberModel,
+        UserCustomTableModel,
+        UserTableGroupAccessModel,
+        UserTableVisibility,
+    )
 
     async with AsyncSession(engine, expire_on_commit=False) as session:
         table = (
@@ -215,6 +231,12 @@ async def _uct_audience(engine: Any, workspace_id: int | None, table_id: int) ->
                 )
             )
             users.update(row[0] for row in members.all())
+            groups = select(UserTableGroupAccessModel.group_id).where(
+                UserTableGroupAccessModel.table_id == table_id,
+                UserTableGroupAccessModel.workspace_id == workspace_id,
+            )
+            in_groups = await session.execute(select(user_group.c.user_id).where(user_group.c.group_id.in_(groups)))
+            users.update(row[0] for row in in_groups.all())
         return sorted(users)
 
 

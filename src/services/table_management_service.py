@@ -40,7 +40,7 @@ JOURNAL_LIMIT = 200
 _VALUES = ("value_text", "value_number", "value_date", "value_bool", "value_ref", "value_datetime", "value_links")
 _SETTINGS = (
     "name", "data_type", "options", "currency", "position", "is_unique", "min_value", "max_value",
-    "is_required", "default_value", "description", "max_length", "check_mode", "config",
+    "is_required", "default_value", "description", "max_length", "check_mode", "config", "is_locked",
 )  # fmt: skip
 
 

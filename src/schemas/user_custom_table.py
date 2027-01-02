@@ -130,6 +130,7 @@ class UserTableColumnCreate(BaseModel):
     max_length: Optional[int] = Field(None, ge=1, le=10000, description="Только для text и long_text")
     currency: Optional[Currency] = Field(None, description="Только для money; по умолчанию UAH")
     check_mode: Literal["block", "warn"] = "block"
+    is_locked: bool = Field(False, description="Значения правят только управляющие таблицей")
     relation: Optional[RelationConfig] = None
     lookup: Optional[LookupConfig] = None
 
@@ -193,13 +194,14 @@ class UserTableColumnUpdate(BaseModel):
     max_length: Optional[int] = Field(default=None, ge=1, le=10000)
     currency: Optional[Currency] = None
     check_mode: Optional[Literal["block", "warn"]] = None
+    is_locked: Optional[bool] = None
 
     @field_validator("default_value", "description")
     @classmethod
     def _blank(cls, v):
         return (v or "").strip() or None
 
-    @field_validator("is_unique", "is_required", "check_mode", "currency")
+    @field_validator("is_unique", "is_required", "check_mode", "currency", "is_locked")
     @classmethod
     def _u(cls, v):
         if v is None:
@@ -252,6 +254,7 @@ class UserTableColumnSchema(BaseModel):
     default_value: Optional[str] = None
     description: Optional[str] = None
     config: Optional[dict[str, Any]] = None
+    is_locked: bool = False
     currency: Optional[str] = None
     max_length: Optional[int] = None
     check_mode: str = "block"
@@ -415,6 +418,7 @@ MAX_TABLE_MEMBERS = 100
 class UserTableMemberInput(BaseModel):
     user_id: int = Field(..., ge=1)
     can_edit: bool = Field(True, description="false — участник только читает таблицу")
+    is_admin: bool = Field(False, description="Администратор таблицы: настройки, колонки, участники")
 
 
 class UserTableMembersUpdate(BaseModel):
@@ -436,6 +440,30 @@ class UserTableMemberSchema(BaseModel):
     user_id: int
     username: Optional[str] = None
     can_edit: bool = True
+    is_admin: bool = False
+
+
+class UserTableGroupInput(BaseModel):
+    group_id: int = Field(..., ge=1)
+    can_edit: bool = True
+    is_admin: bool = False
+
+
+class UserTableGroupsUpdate(BaseModel):
+    groups: list[UserTableGroupInput] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def _unique(self):
+        if len({g.group_id for g in self.groups}) != len(self.groups):
+            raise ValueError("Группа указана дважды")
+        return self
+
+
+class UserTableGroupSchema(BaseModel):
+    group_id: int
+    name: str
+    can_edit: bool
+    is_admin: bool
 
 
 class ColumnConvert(BaseModel):
@@ -546,3 +574,38 @@ class RowLinks(BaseModel):
 
     outgoing: list[LinkGroup]
     incoming: list[LinkGroup]
+
+
+class RowComment(BaseModel):
+    id: int
+    author_id: Optional[int] = None
+    author: Optional[str] = None
+    text: str
+    created_at: datetime
+    can_delete: bool = False
+
+
+class RowCommentCreate(BaseModel):
+    text: str = Field(..., max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, v):
+        if not v.strip():
+            raise ValueError("Комментарий пуст")
+        return v.strip()
+
+
+class RowFile(BaseModel):
+    id: int
+    filename: str
+    file_size: int
+    uploader: Optional[str] = None
+    created_at: datetime
+    can_delete: bool = False
+
+
+class RowDiscussion(BaseModel):
+    can_write: bool
+    comments: list[RowComment]
+    files: list[RowFile]

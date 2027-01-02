@@ -11,6 +11,7 @@ from src.models.user_custom_table import (
     UserTableVisibility,
 )
 from src.repositories.user_custom_table_row_repository import UserCustomTableRowRepository
+from src.services.table_access import MemberAccess, member_access_map
 
 
 class UserCustomTableRepository:
@@ -157,14 +158,9 @@ class UserCustomTableRepository:
         )
         return result.scalar_one_or_none()
 
-    async def member_access(self, user_id: int) -> dict[int, bool]:
-        """Таблицы, где пользователь участник: id таблицы → может ли менять строки."""
-        result = await self.session.execute(
-            select(UserCustomTableMemberModel.table_id, UserCustomTableMemberModel.can_edit).where(
-                UserCustomTableMemberModel.user_id == user_id, UserCustomTableMemberModel.not_deleted_filter()
-            )
-        )
-        return {row[0]: bool(row[1]) for row in result.all()}
+    async def member_access(self, user_id: int) -> dict[int, MemberAccess]:
+        """Таблицы, где пользователь участник (напрямую или через группу): id таблицы → права."""
+        return await member_access_map(self.session, user_id)
 
     async def list_members(self, table_id: int, include_deleted: bool = False) -> list[UserCustomTableMemberModel]:
         query = select(UserCustomTableMemberModel).where(UserCustomTableMemberModel.table_id == table_id)

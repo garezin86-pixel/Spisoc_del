@@ -20,7 +20,9 @@ from typing import Any
 
 import structlog
 from fastapi import HTTPException
+from sqlalchemy import select
 
+from src.models.group import GroupModel
 from src.models.user import UserModel, UserRole
 from src.models.user_custom_table import (
     CELL_VALUE_COLUMN_BY_TYPE,
@@ -28,6 +30,7 @@ from src.models.user_custom_table import (
     UserCustomTableColumnModel,
     UserCustomTableMemberModel,
     UserCustomTableModel,
+    UserTableGroupAccessModel,
     UserTableVisibility,
 )
 from src.repositories.user_custom_table_repository import UserCustomTableRepository
@@ -40,6 +43,8 @@ from src.schemas.user_custom_table import (
     UserTableColumnSchema,
     UserTableColumnUpdate,
     UserTableCreate,
+    UserTableGroupSchema,
+    UserTableGroupsUpdate,
     UserTableListItem,
     UserTableMemberSchema,
     UserTableMembersUpdate,
@@ -49,6 +54,7 @@ from src.schemas.user_custom_table import (
 )
 from src.services.column_rules import default_of, normalize, plain_number, value_error
 from src.services.column_types import NUMERIC_TYPES, OPTION_TYPES
+from src.services.table_access import MemberAccess
 from src.services.table_formula import FormulaError, formulas_using
 from src.services.table_formula import canonicalize as canonicalize_formula
 from src.services.table_formula import display as formula_display
@@ -62,27 +68,34 @@ def _is_manager(user: UserModel) -> bool:
     return user.role in (UserRole.admin, UserRole.manager)
 
 
-def can_manage_table(table: UserCustomTableModel, user: UserModel) -> bool:
-    """Настройки, колонки, участники, удаление: владелец, admin, manager."""
+def can_delete_table(table: UserCustomTableModel, user: UserModel) -> bool:
+    """Удаление: владелец, admin, manager (администратору таблицы не делегируется)."""
     return _is_manager(user) or table.owner_id == user.id
 
 
-def can_view_table(table: UserCustomTableModel, user: UserModel, member_can_edit: bool | None = None) -> bool:
-    """Общую таблицу видит вся компания; личную — владелец, admin, manager; с ограниченным доступом — они же и
-    участники. `member_can_edit` — None, если пользователь не участник, иначе его право на правку строк."""
-    if can_manage_table(table, user) or table.visibility == UserTableVisibility.shared.value:
+def can_manage_table(table: UserCustomTableModel, user: UserModel, member: MemberAccess | None = None) -> bool:
+    """Настройки, колонки, участники: владелец, admin, manager и администратор таблицы (только restricted)."""
+    if can_delete_table(table, user):
         return True
-    return table.visibility == UserTableVisibility.restricted.value and member_can_edit is not None
+    return table.visibility == UserTableVisibility.restricted.value and member is not None and member.is_admin
 
 
-def can_edit_table_rows(table: UserCustomTableModel, user: UserModel, member_can_edit: bool | None = None) -> bool:
+def can_view_table(table: UserCustomTableModel, user: UserModel, member: MemberAccess | None = None) -> bool:
+    """Общую таблицу видит вся компания; личную — владелец, admin, manager; с ограниченным доступом — они же и
+    участники. `member` — None, если пользователь не участник."""
+    if can_manage_table(table, user, member) or table.visibility == UserTableVisibility.shared.value:
+        return True
+    return table.visibility == UserTableVisibility.restricted.value and member is not None
+
+
+def can_edit_table_rows(table: UserCustomTableModel, user: UserModel, member: MemberAccess | None = None) -> bool:
     """Строки правят владелец, admin и manager; в таблице с ограниченным доступом — ещё участники с can_edit.
     В общей таблице (shared) остальные только читают."""
-    if not can_view_table(table, user, member_can_edit):
+    if not can_view_table(table, user, member):
         return False
-    if can_manage_table(table, user):
+    if can_manage_table(table, user, member):
         return True
-    return table.visibility == UserTableVisibility.restricted.value and bool(member_can_edit)
+    return table.visibility == UserTableVisibility.restricted.value and member is not None and member.can_edit
 
 
 class UserCustomTableService:
@@ -91,17 +104,19 @@ class UserCustomTableService:
         self.user_repo = user_repo
 
     # ── доступ ───────────────────────────────────────────────────────────────
-    async def _member_can_edit(self, table: UserCustomTableModel, user: UserModel) -> bool | None:
-        """None — не участник (или участие не нужно); иначе право участника на правку строк."""
-        if table.visibility != UserTableVisibility.restricted.value or can_manage_table(table, user):
+    async def _member(self, table: UserCustomTableModel, user: UserModel) -> MemberAccess | None:
+        """None — не участник (или участие не нужно: таблица не restricted, владелец, admin, manager)."""
+        if table.visibility != UserTableVisibility.restricted.value or can_delete_table(table, user):
             return None
-        member = await self.repo.get_member(table.id, user.id)
-        return None if member is None else member.can_edit
+        return (await self.repo.member_access(user.id)).get(table.id)
+
+    async def can_manage(self, table: UserCustomTableModel, user: UserModel) -> bool:
+        return can_manage_table(table, user, await self._member(table, user))
 
     async def _visible_table_or_404(self, table_id: int, user: UserModel) -> UserCustomTableModel:
         table = await self.repo.get_table(table_id)
         # скрытая таблица неотличима от несуществующей
-        if table is None or not can_view_table(table, user, await self._member_can_edit(table, user)):
+        if table is None or not can_view_table(table, user, await self._member(table, user)):
             raise HTTPException(404, "Таблица не найдена")
         return table
 
@@ -112,7 +127,7 @@ class UserCustomTableService:
     async def get_table_for_row_edit(self, table_id: int, user: UserModel) -> UserCustomTableModel:
         """Таблица, в строках которой пользователь может писать: 404, если не видит; 403, если только читает."""
         table = await self._visible_table_or_404(table_id, user)
-        if not can_edit_table_rows(table, user, await self._member_can_edit(table, user)):
+        if not can_edit_table_rows(table, user, await self._member(table, user)):
             raise HTTPException(403, "В этой таблице у вас доступ только на чтение")
         self._require_active(table)
         return table
@@ -129,7 +144,7 @@ class UserCustomTableService:
         self, table_id: int, user: UserModel, allow_archived: bool = False
     ) -> UserCustomTableModel:
         table = await self._visible_table_or_404(table_id, user)
-        if not can_manage_table(table, user):
+        if not await self.can_manage(table, user):
             raise HTTPException(403, "Менять таблицу может владелец, admin или manager")
         if not allow_archived:
             self._require_active(table)
@@ -154,7 +169,7 @@ class UserCustomTableService:
 
     async def _schema(self, table: UserCustomTableModel, user: UserModel) -> UserTableSchema:
         columns = await self.repo.list_columns(table.id)
-        member_can_edit = await self._member_can_edit(table, user)
+        member = await self._member(table, user)
         return UserTableSchema(
             id=table.id,
             name=table.name,
@@ -162,11 +177,11 @@ class UserCustomTableService:
             icon=table.icon,
             visibility=table.visibility,
             owner_id=table.owner_id,
-            can_edit_rows=table.archived_at is None and can_edit_table_rows(table, user, member_can_edit),
+            can_edit_rows=table.archived_at is None and can_edit_table_rows(table, user, member),
             folder=table.folder,
             is_template=table.is_template,
             archived=table.archived_at is not None,
-            can_manage=can_manage_table(table, user),
+            can_manage=can_manage_table(table, user, member),
             columns=[self._column_schema(c, columns) for c in columns],
             created_at=table.created_at,
             updated_at=table.updated_at,
@@ -190,7 +205,7 @@ class UserCustomTableService:
                 folder=t.folder,
                 is_template=t.is_template,
                 archived=t.archived_at is not None,
-                can_manage=can_manage_table(t, user),
+                can_manage=can_manage_table(t, user, member_access.get(t.id)),
                 created_at=t.created_at,
                 updated_at=t.updated_at,
             )
@@ -225,6 +240,7 @@ class UserCustomTableService:
                 currency=c.currency,
                 position=i,
                 is_unique=c.is_unique,
+                is_locked=c.is_locked,
                 min_value=c.min_value,
                 max_value=c.max_value,
                 is_required=c.is_required,
@@ -261,6 +277,8 @@ class UserCustomTableService:
 
     async def delete_table(self, table_id: int, user: UserModel) -> dict:
         table = await self._managed_table_or_error(table_id, user, allow_archived=True)
+        if not can_delete_table(table, user):
+            raise HTTPException(403, "Удалить таблицу может владелец, admin или manager")
         self.repo.set_audit_user(user.id)
         await self.repo.soft_delete_table(table)
         await logger.ainfo("user_table_deleted", table_id=table_id)
@@ -378,6 +396,7 @@ class UserCustomTableService:
             currency=data.currency,
             formula=formula,
             is_unique=data.is_unique,
+            is_locked=data.is_locked,
             min_value=data.min_value,
             max_value=data.max_value,
             is_required=data.is_required,
@@ -456,10 +475,65 @@ class UserCustomTableService:
             account = await self.user_repo.get_by_id(member.user_id)
             result.append(
                 UserTableMemberSchema(
-                    user_id=member.user_id, username=account.username if account else None, can_edit=member.can_edit
+                    user_id=member.user_id,
+                    username=account.username if account else None,
+                    can_edit=member.can_edit,
+                    is_admin=member.is_admin,
                 )
             )
         return result
+
+    async def list_groups(self, table_id: int, user: UserModel) -> list[UserTableGroupSchema]:
+        table = await self._managed_table_or_error(table_id, user)
+        return await self._group_schemas(table.id)
+
+    async def set_groups(
+        self, table_id: int, data: UserTableGroupsUpdate, user: UserModel
+    ) -> list[UserTableGroupSchema]:
+        """Заменяет список групп с доступом. Группа должна быть из этой компании."""
+        table = await self._managed_table_or_error(table_id, user)
+        wanted = {g.group_id: (g.can_edit or g.is_admin, g.is_admin) for g in data.groups}
+        session = self.repo.session
+        if wanted:
+            found = await session.execute(select(GroupModel.id).where(GroupModel.id.in_(wanted)))
+            if len(found.scalars().all()) != len(wanted):
+                raise HTTPException(422, "Такой группы нет")
+        model = UserTableGroupAccessModel
+        existing = {
+            g.group_id: g for g in (await session.execute(select(model).where(model.table_id == table.id))).scalars()
+        }
+        for group_id, (can_edit, is_admin) in wanted.items():
+            grant = existing.pop(group_id, None)
+            if grant is None:
+                session.add(
+                    model(
+                        workspace_id=user.workspace_id,
+                        table_id=table.id,
+                        group_id=group_id,
+                        can_edit=can_edit,
+                        is_admin=is_admin,
+                    )
+                )
+            else:
+                grant.can_edit, grant.is_admin = can_edit, is_admin
+        for grant in existing.values():
+            await session.delete(grant)
+        self.repo.add_event(table.id, user, "members", f"Изменён доступ групп: {len(wanted)}")
+        await self.repo.commit()
+        return await self._group_schemas(table.id)
+
+    async def _group_schemas(self, table_id: int) -> list[UserTableGroupSchema]:
+        model = UserTableGroupAccessModel
+        query = (
+            select(model, GroupModel.name)
+            .join(GroupModel, GroupModel.id == model.group_id)
+            .where(model.table_id == table_id)
+            .order_by(GroupModel.name)
+        )
+        return [
+            UserTableGroupSchema(group_id=g.group_id, name=name, can_edit=g.can_edit, is_admin=g.is_admin)
+            for g, name in (await self.repo.session.execute(query)).all()
+        ]
 
     async def list_members(self, table_id: int, user: UserModel) -> list[UserTableMemberSchema]:
         """Список участников видят только те, кто управляет таблицей (владелец, admin, manager)."""
@@ -480,16 +554,18 @@ class UserCustomTableService:
 
         self.repo.set_audit_user(user.id)
         existing = {m.user_id: m for m in await self.repo.list_members(table.id, include_deleted=True)}
-        wanted = {item.user_id: item.can_edit for item in data.members}
-        for user_id, can_edit in wanted.items():
+        wanted = {item.user_id: (item.can_edit or item.is_admin, item.is_admin) for item in data.members}
+        for user_id, (can_edit, is_admin) in wanted.items():
             member = existing.get(user_id)
             if member is None:
-                self.repo.add_member(UserCustomTableMemberModel(table_id=table.id, user_id=user_id, can_edit=can_edit))
+                self.repo.add_member(
+                    UserCustomTableMemberModel(table_id=table.id, user_id=user_id, can_edit=can_edit, is_admin=is_admin)
+                )
                 continue
             if member.is_deleted:
                 member.restore(self.repo.session)
-            if member.can_edit != can_edit:
-                member.can_edit = can_edit
+            if (member.can_edit, member.is_admin) != (can_edit, is_admin):
+                member.can_edit, member.is_admin = can_edit, is_admin
         for user_id, member in existing.items():
             if user_id not in wanted and not member.is_deleted:
                 member.soft_delete(self.repo.session)

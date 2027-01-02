@@ -271,6 +271,7 @@ export const rulesDraft = column => ({
     description: column.description ?? "",
     maxLength: column.max_length ?? "",
     checkMode: column.check_mode ?? "block",
+    locked: Boolean(column.is_locked),
 });
 
 export const DEFAULT_TYPES = ["text", "number", "date", "select", "boolean", "long_text", "money", "percent", "email", "phone", "url"];
@@ -298,6 +299,7 @@ export function rulesPatch(column, draft) {
             return { error: "Минимум больше максимума" };
         }
     }
+    if (draft.locked !== undefined) set("is_locked", draft.locked, Boolean(column.is_locked));
     if (draft.required !== undefined) set("is_required", draft.required, Boolean(column.is_required));
     if (draft.description !== undefined) set("description", draft.description.trim() || null, column.description ?? null);
     if (draft.checkMode !== undefined) set("check_mode", draft.checkMode, column.check_mode ?? "block");

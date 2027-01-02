@@ -8,9 +8,9 @@ from src.models.custom_field import CustomFieldModel
 from src.models.table_cell_fill import TableCellFillModel
 from src.models.user_custom_table import (
     UserCustomTableColumnModel,
-    UserCustomTableMemberModel,
     UserCustomTableModel,
 )
+from src.services.table_access import MemberAccess, member_access_map
 
 
 class TableRepository:
@@ -65,14 +65,9 @@ class TableRepository:
         )
         return list(result.scalars().all())
 
-    async def user_table_member_access(self, user_id: int) -> dict[int, bool]:
-        """Таблицы, где пользователь участник (видимость restricted): id таблицы → может ли менять строки."""
-        result = await self.session.execute(
-            select(UserCustomTableMemberModel.table_id, UserCustomTableMemberModel.can_edit).where(
-                UserCustomTableMemberModel.user_id == user_id, UserCustomTableMemberModel.not_deleted_filter()
-            )
-        )
-        return {row[0]: bool(row[1]) for row in result.all()}
+    async def user_table_member_access(self, user_id: int) -> dict[int, MemberAccess]:
+        """Таблицы, где пользователь участник (напрямую или через группу): id таблицы → права."""
+        return await member_access_map(self.session, user_id)
 
     # ── заливка ячеек ────────────────────────────────────────────────────────
     async def get_fills(self, source: str, row_ids: Sequence[int]) -> list[TableCellFillModel]:
