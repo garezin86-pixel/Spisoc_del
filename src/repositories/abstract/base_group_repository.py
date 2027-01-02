@@ -28,6 +28,10 @@ class AbstractGroupRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    async def rename(self, group: GroupModel, name: str) -> GroupModel:
+        raise NotImplementedError
+
+    @abstractmethod
     async def add_user_in_group(self, group: GroupModel, user: UserModel) -> UserModel:
         raise NotImplementedError
 

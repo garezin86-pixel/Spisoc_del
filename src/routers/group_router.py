@@ -215,6 +215,27 @@ async def delete_group_user(
     return result
 
 
+@router.patch(
+    "/{group_id}",
+    response_model=GroupSchema,
+    summary="Переименовать группу",
+    responses={
+        403: {"description": "Требуется роль admin"},
+        404: {"description": "Группа не найдена"},
+        400: {"description": "Группа с таким именем уже существует"},
+    },
+)
+async def rename_group(
+    group_id: int,
+    data: GroupCreate,
+    session: SessionDep,
+    admin: UserModel = Depends(get_current_admin),
+):
+    group = await get_group_service(session).rename_group(group_id, data)
+    await cache_manager.invalidate_groups()
+    return group
+
+
 @router.delete(
     "/{group_id}",
     response_model=dict,
@@ -229,7 +250,8 @@ async def delete_group_user(
 
 Side-effects:
 - Инвалидирует кэш групп в Redis.
-- Задачи, назначенные группе, остаются в БД с `group_id = NULL` (зависит от настроек FK).
+- Задачи группы остаются, но без группы.
+- Сообщения чата группы и её доступ к своим таблицам удаляются.
 """,
     responses={
         200: {

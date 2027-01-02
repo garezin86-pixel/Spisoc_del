@@ -67,6 +67,7 @@ def downgrade() -> None:
         op.drop_index(
             "ix_notification_settings_notify_group_assigned",
             table_name="notification_settings",
+            if_exists=True,  # на чистой базе колонку добавляет 1baf19df01f1, и индекс здесь не создаётся
         )
         op.drop_column("notification_settings", "notify_group_assigned")
 

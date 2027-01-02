@@ -126,7 +126,9 @@ export function GroupsTab({ token, currentRole, onGroupsChanged }) {
                                 allUsers={allUsers}
                                 token={token}
                                 canManage={canManage}
+                                canEdit={canCreate}
                                 onRefresh={loadGroups}
+                                onChanged={onGroupsChanged}
                             />
                         ))}
                     </div>

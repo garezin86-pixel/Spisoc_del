@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.models.group import GroupModel
+from src.models.task import SpisokModel
 from src.models.user import UserModel
 from src.repositories.abstract.base_group_repository import AbstractGroupRepository
 
@@ -37,6 +38,11 @@ class GroupRepository(AbstractGroupRepository):
         await self.session.refresh(group)
         return group
 
+    async def rename(self, group: GroupModel, name: str) -> GroupModel:
+        group.name = name
+        await self.session.commit()
+        return group
+
     async def add_user_in_group(self, group: GroupModel, user: UserModel) -> UserModel:
         group.users.append(user)
         await self.session.commit()
@@ -48,6 +54,12 @@ class GroupRepository(AbstractGroupRepository):
         return user
 
     async def delete_group(self, group: GroupModel) -> GroupModel:
+        # Задачи (и лежащие в корзине) остаются, но без группы: у spisok_del.group_id нет ondelete.
+        # Меняем через объекты, а не массовым UPDATE, чтобы сработали аудит, версии и сброс кэша.
+        tasks = await self.session.scalars(select(SpisokModel).where(SpisokModel.group_id == group.id))
+        for task in tasks:
+            task.group_id = None
+        await self.session.flush()
         group.users.clear()
         await self.session.delete(group)
         await self.session.commit()

@@ -54,6 +54,23 @@ class GroupService:
         )
         return created_group
 
+    async def rename_group(self, group_id: int, data: GroupCreate) -> GroupModel:
+        """Переименовывает группу.
+
+        Raises:
+            HTTPException 404: группа не найдена.
+            HTTPException 400: имя занято другой группой.
+        """
+        group = await self.group_repo.get_by_id(group_id)
+        if not group:
+            not_found(GROUP_NOT_FOUND)
+        existing = await self.group_repo.get_id_group_for_name(data.name)
+        if existing and existing.id != group.id:
+            group_already_exists()
+        renamed = await self.group_repo.rename(group, data.name)
+        await logger.ainfo("group_renamed", group_id=group_id, name=data.name)
+        return renamed
+
     async def get_groups(self) -> list[GroupModel]:
         """Возвращает все группы без пагинации.
 

@@ -37,7 +37,7 @@ class GroupModel(TenantMixin, Base):
     tasks: Mapped[list["SpisokModel"]] = relationship(
         "SpisokModel",
         back_populates="group",
-        cascade="all, delete-orphan",
+        # без delete: удаление группы не должно удалять задачи, они остаются без группы (см. репозиторий)
         lazy="noload",  # не грузим задачи при листинге групп — только явным selectinload
     )
 

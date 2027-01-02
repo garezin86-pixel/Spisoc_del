@@ -438,6 +438,10 @@ class MockGroupRepository(AbstractGroupRepository):
         self._groups.append(group)
         return group
 
+    async def rename(self, group: GroupModel, name: str) -> GroupModel:
+        group.name = name
+        return group
+
     async def add_user_in_group(self, group: GroupModel, user: UserModel) -> UserModel:
         if not hasattr(group, "users") or group.users is None:
             group.users = []
