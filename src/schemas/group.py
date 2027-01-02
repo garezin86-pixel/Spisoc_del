@@ -1,10 +1,12 @@
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from src.schemas.user import UserSchema
 
 
 class GroupCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
 class GroupSchema(BaseModel):

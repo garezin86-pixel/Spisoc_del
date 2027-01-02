@@ -1,6 +1,7 @@
 """Переименование и удаление группы на настоящей сессии (внешние ключи важны: гоняется и на PostgreSQL)."""
 
 import os
+from datetime import UTC, datetime
 
 import pytest
 from fastapi import HTTPException
@@ -43,14 +44,15 @@ async def test_delete_group_keeps_tasks_and_users(session):
     await session.flush()
     await session.execute(user_group.insert().values(user_id=user.id, group_id=group.id))
     task = SpisokModel(title="t", author_id=user.id, group_id=group.id)
-    session.add(task)
+    trashed = SpisokModel(title="в корзине", author_id=user.id, group_id=group.id, deleted_at=datetime.now(UTC))
+    session.add_all([task, trashed])
     await session.commit()
 
     await service(session).delete_group(group.id, ConfirmDelete(group_name="Продажи"))
     session.expire_all()
 
     assert (await session.execute(select(GroupModel.__table__))).all() == []
-    assert (await session.execute(select(SpisokModel.__table__.c.group_id))).all() == [(None,)]
+    assert (await session.execute(select(SpisokModel.__table__.c.group_id))).all() == [(None,), (None,)]
     assert len((await session.execute(select(UserModel.__table__))).all()) == 1
 
 
@@ -63,3 +65,24 @@ async def test_rename_group(session):
     with pytest.raises(HTTPException) as err:
         await service(session).rename_group(first.id, GroupCreate(name="Б"))
     assert err.value.status_code == 400  # так group_already_exists() отвечает и при создании
+
+
+async def test_group_members_visible_to_members_and_managers(session):
+    member = UserModel(username="in", login="in", password_hash="x", role="user")
+    stranger = UserModel(username="out", login="out", password_hash="x", role="user")
+    manager = UserModel(username="mgr", login="mgr", password_hash="x", role="manager")
+    group = GroupModel(name="А", users=[member])
+    session.add_all([group, stranger, manager])
+    await session.commit()
+
+    for user in (member, manager):
+        assert (await service(session).get_group_users_paginated(group.id, 0, 10, user))[1] == 1
+    with pytest.raises(HTTPException) as err:
+        await service(session).get_group_users_paginated(group.id, 0, 10, stranger)
+    assert err.value.status_code == 403
+
+
+def test_blank_group_name_rejected():
+    with pytest.raises(ValueError):
+        GroupCreate(name="   ")
+    assert GroupCreate(name="  Отдел ").name == "Отдел"

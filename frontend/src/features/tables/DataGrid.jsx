@@ -323,8 +323,7 @@ export function DataGrid({
                                 >
                                     <button
                                         type="button" className="tbl-th-btn" disabled={!c.sortable} onClick={e => onSort(c.key, { multi: e.shiftKey })}
-                                        title={c.sortable ? "Щелчок — сортировка; Shift+щелчок — добавить к сортировке" : undefined}
-                                        title={c.sortable ? "Сортировать" : "По этой колонке сортировать нельзя"}
+                                        title={c.sortable ? "Щелчок — сортировка; Shift+щелчок — добавить к сортировке" : "По этой колонке сортировать нельзя"}
                                     >
                                         <span title={c.description ?? undefined}>{c.label}</span>
                                         {c.required && <span className="tbl-ro-mark" role="img" aria-label="Обязательная" title="Обязательная колонка">*</span>}

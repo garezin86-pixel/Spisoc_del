@@ -1,9 +1,11 @@
 from typing import Optional
 
 from sqlalchemy import Select, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.core.exceptions import group_already_exists
 from src.models.group import GroupModel
 from src.models.task import SpisokModel
 from src.models.user import UserModel
@@ -34,13 +36,21 @@ class GroupRepository(AbstractGroupRepository):
 
     async def create(self, group: GroupModel) -> GroupModel:
         self.session.add(group)
-        await self.session.commit()
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            group_already_exists()
         await self.session.refresh(group)
         return group
 
     async def rename(self, group: GroupModel, name: str) -> GroupModel:
         group.name = name
-        await self.session.commit()
+        try:
+            await self.session.commit()
+        except IntegrityError:  # имя заняли между проверкой и записью
+            await self.session.rollback()
+            group_already_exists()
         return group
 
     async def add_user_in_group(self, group: GroupModel, user: UserModel) -> UserModel:

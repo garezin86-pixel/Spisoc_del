@@ -1,12 +1,12 @@
 import asyncio
 
 import structlog
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 
 from src.core.constants import GROUP_NOT_FOUND, USER_OR_GROUP_NOT_FOUND
 from src.core.exceptions import group_already_exists, not_found
 from src.models.group import ConfirmDelete, GroupModel
-from src.models.user import UserModel
+from src.models.user import UserModel, UserRole
 from src.repositories.abstract import AbstractGroupRepository, AbstractUserRepository
 from src.schemas.group import GroupCreate
 from src.utils.reminders import notify_group_assigned
@@ -212,12 +212,14 @@ class GroupService:
 
         Raises:
             HTTPException 404: группа не найдена.
+            HTTPException 403: обычный пользователь не состоит в группе.
         """
         # Проверка существования группы и прав доступа если нужно
         group = await self.group_repo.get_by_id(group_id)
         if not group:
             raise not_found(GROUP_NOT_FOUND)
-        # Можете добавить проверку, что user видит эту группу
+        if user.role not in (UserRole.admin, UserRole.manager) and all(u.id != user.id for u in group.users):
+            raise HTTPException(403, "Состав группы доступен только её участникам")
         query = await self.group_repo.get_user_group(group_id)
 
         total = await self.group_repo.get_groups_paginated_total(query)

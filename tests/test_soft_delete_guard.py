@@ -15,6 +15,9 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 # (файл относительно src, функция) -> почему здесь запрос без фильтра — это нормально
 ALLOWED = {
+    ("repositories/groups_repository.py", "delete_group"): (
+        "задачи из корзины тоже отвязываются: иначе внешний ключ не даст удалить группу"
+    ),
     ("services/table_tasks_source.py", "_checklist_progress"): "подзапрос коррелирован с задачей внешнего запроса",
     ("ai/tools/tasks.py", "_search_condition"): "видимость задает _visible_tasks(ctx): там deleted_at IS NULL",
     ("ai/tools/tasks.py", "_search_tasks"): "видимость задает _visible_tasks(ctx): там deleted_at IS NULL",

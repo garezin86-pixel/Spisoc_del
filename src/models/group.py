@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
-from sqlalchemy import Column, ForeignKey, Table
+from sqlalchemy import Column, ForeignKey, Table, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db import Base
@@ -24,6 +24,7 @@ user_group = Table(
 
 class GroupModel(TenantMixin, Base):
     __tablename__ = "groups"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_groups_workspace_name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str]
